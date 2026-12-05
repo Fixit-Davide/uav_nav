@@ -165,6 +165,7 @@ private:
   std::string map_frame_;
   WorldFrame world_frame_{WorldFrame::NWU};
   Eigen::Vector3d robot_size_;
+  Eigen::Vector3d plan_box_;  // the planner's box: robot.size + 2 robot.planning_margin
   double min_altitude_{0.5};   // bounds.min z: above this the vehicle counts as airborne
   double control_rate_{20.0}, block_check_rate_{2.0}, check_resolution_{0.1};
   double acceptance_radius_{0.3}, takeoff_altitude_{2.0}, stop_margin_{0.5};

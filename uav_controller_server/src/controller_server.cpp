@@ -82,6 +82,8 @@ ControllerServer::ControllerServer(const rclcpp::NodeOptions & options)
   declare_parameter<std::string>("map_frame", "map");
   declare_parameter<std::string>("frame_convention", "nwu");
   declare_parameter<std::vector<double>>("robot.size", {0.90, 0.90, 0.60});
+  // The planner's: its box is robot.size + this per side (moving objects it leaves out).
+  declare_parameter<double>("robot.planning_margin", 0.15);
   declare_parameter<std::vector<double>>("bounds.min", {-20.0, -20.0, 0.5});
   declare_parameter<double>("rate_hz", 20.0);
   declare_parameter<double>("block_check_rate_hz", 5.0);
@@ -181,6 +183,8 @@ ControllerServer::CallbackReturn ControllerServer::on_configure(const rclcpp_lif
     map_frame_ = get_parameter("map_frame").as_string();
     world_frame_ = worldFrameFromString(get_parameter("frame_convention").as_string());
     robot_size_ = toVec(get_parameter("robot.size").as_double_array(), "robot.size");
+    plan_box_ = robot_size_ +
+      Eigen::Vector3d::Constant(2.0 * get_parameter("robot.planning_margin").as_double());
     min_altitude_ = toVec(get_parameter("bounds.min").as_double_array(), "bounds.min").z();
   } catch (const std::exception & e) {
     RCLCPP_ERROR(get_logger(), "Configuration failed: %s", e.what());
@@ -803,13 +807,19 @@ void ControllerServer::blockCheck()
   } else if (obstacles_sub_) {
     boxes = obstacles_sub_->boxes(now(), obstacles_timeout_, prediction_time_, obstacle_margin_);
   }
-  if (!map_ && boxes.empty() && moving.empty()) {return;}
-  uav_nav_core::CollisionWorld world(map_, robot_size_, std::move(boxes));
-  world.setMoving(std::move(moving));
   // While a dodge has the vehicle off the path, the moving objects are checked where it is:
   // the dodge keeps it clear of them there, and the path itself may run through one (the
   // ball it dodged under) without the vehicle being in its way.
   const Eigen::Vector3d off = dodge_offset_;
+  // An object the vehicle is already in (its box while the vehicle is still here, d = 0,
+  // meets the planner's box) is left to the dodge and the safety filter, as the planner
+  // leaves it out of its plans: no path leads out of it, so the path being flown, or the
+  // plan that just came round the rest, was blocked by it at once, and every replan with it
+  // (a third of the paths blocked within 0.3 s of coming, in the dynamic worlds of sim/bench).
+  if (!moving.empty()) {moving.dropCovering(path_->position(ref_.s) + off, plan_box_);}
+  if (!map_ && boxes.empty() && moving.empty()) {return;}
+  uav_nav_core::CollisionWorld world(map_, robot_size_, std::move(boxes));
+  world.setMoving(std::move(moving));
   const auto free_at = [&](double s) {
       const Eigen::Vector3d p = path_->position(s);
       if (off.norm() < 0.05) {return world.isFreeAt(p, s - ref_.s);}
