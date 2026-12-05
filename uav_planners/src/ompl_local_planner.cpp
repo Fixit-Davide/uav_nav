@@ -11,6 +11,7 @@
 #include <ompl/base/objectives/PathLengthOptimizationObjective.h>
 #include <ompl/base/objectives/StateCostIntegralObjective.h>
 #include <ompl/base/OptimizationObjective.h>
+#include <ompl/base/goals/GoalState.h>
 #include <ompl/base/spaces/RealVectorStateSpace.h>
 #include <ompl/datastructures/NearestNeighborsSqrtApprox.h>
 #include <ompl/geometric/PathGeometric.h>
@@ -193,6 +194,19 @@ std::vector<Eigen::Vector3d> OmplLocalPlanner::plan(
     multi->addObjective(std::make_shared<ClearanceObjective>(si, w), clearance_weight_);
     obj = multi;
     informed = false;  // informed sampling is only defined for path length objectives
+  }
+  if (informed) {
+    // A path no longer than the straight line from start to goal (that line, or one into
+    // the goal tolerance) cannot get better: end the solve there. OMPL 1.6's informed
+    // sampler returns only NaN states for a cost not above the distance between its foci,
+    // and AIT*'s sampling loop, which checks no termination condition, then asks for a valid
+    // state forever: the planner server's thread hung for the rest of the flight (3 of 78
+    // runs of sim/bench, each a failed tour). The slight margin keeps the cost of the
+    // straight line itself (summed from its edges) inside.
+    const double straight = si->distance(
+      pdef->getStartState(0), pdef->getGoal()->as<ob::GoalState>()->getState());
+    obj->setCostThreshold(ob::Cost(std::max(
+      objective_ == "threshold" ? cost_threshold_ : 0.0, straight * (1.0 + 1e-6))));
   }
   pdef->setOptimizationObjective(obj);
 
