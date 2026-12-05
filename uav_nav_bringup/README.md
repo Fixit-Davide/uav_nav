@@ -153,8 +153,8 @@ $B/compare.py BASE_OUT CANDIDATE_OUT    # two suites' results: tables, checks, P
 - `bench_pr.sh`: the above for a pull request, with the report in
   `~/.cache/uav_nav_bench/reports/pr<N>-<commit>.md`. A PR that changes only documentation,
   tests, the benchmark or its worlds is not flown (`--force` flies it). It is not run by
-  GitHub (the repository has no runner that can fly PX4 and Gazebo); run `--open` on a
-  machine that can, by hand or from a timer.
+  GitHub (the repository has no runner that can fly PX4 and Gazebo); run it by hand on a
+  machine that can (`--open`: every open PR).
 
 **How a suite fits in 40 minutes** (about 2 h one run at a time):
 
