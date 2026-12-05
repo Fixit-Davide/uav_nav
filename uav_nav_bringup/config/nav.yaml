@@ -54,6 +54,11 @@
         fast_speed: 1.5               # [m/s] the follower's max_speed
         slow_speed: 0.75              # [m/s]
         slack: 0.5                    # [s] plan latency, the follower's lag, starting from rest
+        # [s] the planner's windows have this much more slack at both ends than the
+        # controller's: a path planned right at the edge of an object's predicted box was
+        # blocked by the next estimate of it (0.1-0.3 m and 0.1-0.3 m/s off), or by the
+        # 0.5-1 s between planning and flying, within 0.3 s of coming (sim/bench).
+        planning_slack: 0.5
 
 map_server:
   ros__parameters:
