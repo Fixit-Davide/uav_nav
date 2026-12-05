@@ -100,6 +100,12 @@ private:
   double routeCost(const std::vector<Eigen::Vector3d> & route) const;
   // The part of `route` above `top` crosses over a wall whose top has not been seen
   // (route.over_seen_fraction); logs it and counts it.
+  // Whether the raised route `over` may be flown instead of `around`: true where it crosses
+  // only walls whose top has been seen (over_seen_fraction), or where the way around is
+  // unseen_over_detour times as long or more. Logs and counts what it decides.
+  bool overWallAllowed(
+    const uav_nav_core::CollisionWorld & world, const std::vector<Eigen::Vector3d> & over,
+    const std::vector<Eigen::Vector3d> & around, double top);
   bool unseenOverWall(
     const uav_nav_core::CollisionWorld & world, const std::vector<Eigen::Vector3d> & route,
     double top);
@@ -130,6 +136,7 @@ private:
   double planning_slack_{0.0};       // dynamic_obstacles.arrival.planning_slack [s]
   double raise_on_detour_{1.5};      // route.raise_on_detour
   double over_seen_fraction_{0.6};   // route.over_seen_fraction
+  double unseen_over_detour_{2.0};   // route.unseen_over_detour
   double climb_weight_{0.0}, descent_weight_{0.0};  // of the global planner, for routeCost
   std::string global_type_, local_type_;
 
@@ -158,6 +165,7 @@ private:
     size_t raised_top{0};          // requests planned above bounds.max z
     size_t raised_for_detour{0};   // routes flown over a detour
     size_t over_unseen{0};         // routes over a wall refused: its top not seen
+    size_t over_unseen_taken{0};   // ... taken all the same: the way around is much longer
     size_t last_obstacles{0};      // moving objects in the last plan
     uint16_t last_error{ComputePath::Result::NONE};
     std::string last_error_msg;
