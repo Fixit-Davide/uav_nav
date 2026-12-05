@@ -16,8 +16,10 @@ contact is measured, not crashed into.
 
 Perception at close encounters: while a moving object is within NEAR, every odometry sample
 checks the latest /dynamic_obstacles message (at most STALE old) for a box centred within
-MATCH of the object's true centre: the share of those samples it was reported (tracked), and
-how far off its reported position and speed were. Low tracking points at the perception,
+MATCH of the object's true centre, or one the true centre is inside (a coasting box, which
+stretches from where the object was last seen to where it is predicted): the share of those
+samples it was reported (tracked), and how far off its reported position and speed were (from
+the box whose centre is nearest). Low tracking points at the perception,
 good tracking with contacts at the planning and control.
 
 Frames: Gazebo is ENU with the drone spawned at the origin; PX4's odometry is NED from where
@@ -166,8 +168,10 @@ class Bench(Node):
         if self.t is None:
             return
         # map (NWU, from the spawned base_link) to Gazebo ENU
+        # (centre, velocity, size): x and y swap between NWU and ENU, as for the size
         self.seen = (self.t, [((-o.position.y, o.position.x, o.position.z + SPAWN_Z),
-                               (-o.velocity.y, o.velocity.x)) for o in msg.obstacles])
+                               (-o.velocity.y, o.velocity.x), (o.size.y, o.size.x, o.size.z))
+                              for o in msg.obstacles])
 
     def perceived(self, name):
         """Error of the reported box of mover `name` now: (position [m], speed [m/s]) or None."""
@@ -175,7 +179,8 @@ class Bench(Node):
             return None
         c, v = mover_center(self.by_name[name], self.t)
         best = min(self.seen[1], key=lambda o: math.dist(o[0], c), default=None)
-        if best is None or math.dist(best[0], c) > MATCH:
+        inside = any(all(abs(c[k] - o[0][k]) <= o[2][k] / 2 for k in range(3)) for o in self.seen[1])
+        if best is None or (math.dist(best[0], c) > MATCH and not inside):
             return None
         return math.dist(best[0], c), math.hypot(best[1][0] - v[0], best[1][1] - v[1])
 
