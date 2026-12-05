@@ -27,6 +27,8 @@ BehaviorServer::BehaviorServer(const rclcpp::NodeOptions & options)
 {
   declare_parameter<std::string>("map_frame", "map");
   declare_parameter<std::vector<double>>("robot.size", {0.90, 0.90, 0.60});
+  // The planner's: its box is robot.size + this per side (moving objects it leaves out).
+  declare_parameter<double>("robot.planning_margin", 0.15);
   declare_parameter<std::vector<double>>("bounds.max", {20.0, 20.0, 4.0});
   declare_parameter<double>("bounds.ceiling", 0.0);  // 0: bounds.max z
   declare_parameter<std::string>("topics.controller_state", "/controller_server/state");
@@ -47,6 +49,11 @@ BehaviorServer::BehaviorServer(const rclcpp::NodeOptions & options)
   declare_parameter<std::string>("dynamic_obstacles.topic", "");
   declare_parameter<double>("dynamic_obstacles.timeout", 0.5);
   declare_parameter<double>("dynamic_obstacles.margin", 0.1);
+  declare_parameter<double>("dynamic_obstacles.prediction_time", 2.0);
+  declare_parameter<bool>("dynamic_obstacles.timed", true);
+  declare_parameter<double>("dynamic_obstacles.arrival.fast_speed", 1.5);
+  declare_parameter<double>("dynamic_obstacles.arrival.slow_speed", 0.75);
+  declare_parameter<double>("dynamic_obstacles.arrival.slack", 0.5);
 }
 
 BehaviorServer::~BehaviorServer() = default;
@@ -55,6 +62,8 @@ BehaviorServer::CallbackReturn BehaviorServer::on_configure(const rclcpp_lifecyc
 {
   try {
     robot_size_ = toVec(get_parameter("robot.size").as_double_array(), "robot.size");
+    plan_box_ = robot_size_ +
+      Eigen::Vector3d::Constant(2.0 * get_parameter("robot.planning_margin").as_double());
     const double top = toVec(get_parameter("bounds.max").as_double_array(), "bounds.max").z();
     ceiling_ = std::max(top, get_parameter("bounds.ceiling").as_double());
   } catch (const std::exception & e) {
@@ -78,6 +87,11 @@ BehaviorServer::CallbackReturn BehaviorServer::on_configure(const rclcpp_lifecyc
   obstacles_topic_ = get_parameter("dynamic_obstacles.topic").as_string();
   obstacles_timeout_ = get_parameter("dynamic_obstacles.timeout").as_double();
   obstacle_margin_ = get_parameter("dynamic_obstacles.margin").as_double();
+  prediction_time_ = get_parameter("dynamic_obstacles.prediction_time").as_double();
+  timed_obstacles_ = get_parameter("dynamic_obstacles.timed").as_bool();
+  arrival_.fast_speed = get_parameter("dynamic_obstacles.arrival.fast_speed").as_double();
+  arrival_.slow_speed = get_parameter("dynamic_obstacles.arrival.slow_speed").as_double();
+  arrival_.slack = get_parameter("dynamic_obstacles.arrival.slack").as_double();
   if (!(rate_hz_ > 0.0) || !(climb_step_ > 0.0) || !(back_up_step_ > 0.0)) {
     RCLCPP_ERROR(get_logger(), "rate_hz, climb.step and back_up.step must be > 0");
     return CallbackReturn::FAILURE;
@@ -213,12 +227,28 @@ bool BehaviorServer::airborne() const
          controller_->state == ControllerState::TAKEOFF);
 }
 
-std::shared_ptr<const uav_nav_core::CollisionWorld> BehaviorServer::world(const rclcpp::Time & t) const
+std::shared_ptr<const uav_nav_core::CollisionWorld> BehaviorServer::world(
+  const rclcpp::Time & t, const Eigen::Vector3d & start) const
 {
-  auto boxes = obstacles_sub_ ?
-    obstacles_sub_->boxes(t, obstacles_timeout_, 1.0, obstacle_margin_) :
-    std::vector<Eigen::AlignedBox3d>{};
-  return std::make_shared<const uav_nav_core::CollisionWorld>(map_, robot_size_, std::move(boxes));
+  if (!obstacles_sub_ || !timed_obstacles_) {
+    auto boxes = obstacles_sub_ ?
+      obstacles_sub_->boxes(t, obstacles_timeout_, 1.0, obstacle_margin_) :
+      std::vector<Eigen::AlignedBox3d>{};
+    return std::make_shared<const uav_nav_core::CollisionWorld>(map_, robot_size_, std::move(boxes));
+  }
+  // As the planner and the controller check them: each object where it will be while the
+  // vehicle may be at each point of the climb or the way back, measured from the hover point.
+  // The objects the vehicle is in are left out, as the planner and the controller leave them
+  // out (their dodge and safety filter keep clear of them). With every object swept over
+  // 1 s, the hover point itself was inside one in nearly every climb and back-up that failed
+  // in the dynamic worlds of sim/bench: both failed at their first step, and the
+  // navigator went round wait, climb, back up for minutes.
+  auto moving = obstacles_sub_->moving(
+    t, obstacles_timeout_, prediction_time_, obstacle_margin_, arrival_, start);
+  moving.dropCovering(start, plan_box_);
+  auto w = std::make_shared<uav_nav_core::CollisionWorld>(map_, robot_size_);
+  w->setMoving(std::move(moving));
+  return w;
 }
 
 size_t BehaviorServer::obstaclesNear(const rclcpp::Time & t, double radius) const
@@ -389,7 +419,7 @@ void BehaviorServer::tickClimb(const rclcpp::Time & t)
       job.origin = p;
       const double z_max = std::min(
         p.z() + std::max(goal->height, 0.0), goal->max_altitude > 0.0 ? std::min(goal->max_altitude, ceiling_) : ceiling_);
-      const double z = climbAltitude(*world(t), p, z_max, climb_step_, climb_require_seen_);
+      const double z = climbAltitude(*world(t, p), p, z_max, climb_step_, climb_require_seen_);
       if (z - p.z() < climb_min_height_) {
         finish(
           Climb::Result::NO_SPACE, climb_require_seen_ && map_ && !map_->tracksSeen() ?
@@ -453,7 +483,7 @@ void BehaviorServer::tickBackUp(const rclcpp::Time & t)
       }
       const Eigen::Vector3d p = toVec(controller_->hold_position);
       job.origin = p;
-      const auto path = backUpPath(*world(t), trail_->points(), p, goal->distance, back_up_step_);
+      const auto path = backUpPath(*world(t, p), trail_->points(), p, goal->distance, back_up_step_);
       double len = 0.0;
       for (size_t i = 1; i < path.size(); ++i) {len += (path[i] - path[i - 1]).norm();}
       if (path.size() < 2 || len < back_up_min_distance_) {

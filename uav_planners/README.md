@@ -132,9 +132,14 @@ colcon test --packages-select uav_planners && colcon test-result --verbose
   `NearestNeighborsGNAT`, returns duplicate tree nodes after a start state has been moved out
   of an obstacle, and RRT\* then frees a node twice and segfaults. RRT\* (the `balanced`
   objective) therefore uses `NearestNeighborsSqrtApprox`; AIT\* and ABIT\* keep their own.
-- **NaN samples:** when an informed planner finds an almost straight path at once, its
-  informed ellipsoid collapses and OMPL can sample NaN states. They are rejected before the
-  collision check and counted in a warning; the path found is unaffected.
+- **NaN samples:** OMPL 1.6's informed sampler returns only NaN states once the best path
+  costs no more than the straight distance from start to goal (the straight line, or a path
+  into the goal tolerance), and AIT\*'s sampling loop checks no termination condition: it
+  asked for a valid state forever, and the planner server's thread hung for the rest of the
+  flight (3 failed tours in 78 runs of `sim/bench`). The local planner therefore ends the
+  solve at such a path (the objective's cost threshold is the straight distance; no path
+  can be meaningfully shorter). NaN states that still come are rejected before the
+  collision check and counted in a warning.
 - **Unknown space is free:** A\* routes through space nothing has seen. Raised routes over a
   detour fly over walls (whose top has been seen: `route.over_seen_fraction`) into space the
   lidar has not seen behind them; the controller slows

@@ -37,8 +37,9 @@
     map_source: full
     collision_check_resolution: 0.1   # [m]
     # Moving objects from the perception node: the map server clears them from the map, the
-    # planner and controller check each where it will be while the vehicle may be at each
-    # point (timed), the behavior server waits for them to pass. Empty topic: off.
+    # planner, controller and behavior server (climb, back-up) check each where it will be
+    # while the vehicle may be at each point (timed), the behavior server's wait lets them
+    # pass. Empty topic: off.
     dynamic_obstacles:
       topic: dynamic_obstacles
       timeout: 0.5                    # [s] older messages: no moving objects

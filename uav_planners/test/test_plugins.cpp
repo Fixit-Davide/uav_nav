@@ -1,6 +1,7 @@
 // Both plugins loaded through pluginlib, as the planner server loads them.
 #include <gtest/gtest.h>
 
+#include <chrono>
 #include <memory>
 #include <vector>
 
@@ -12,6 +13,7 @@
 #include "uav_nav_core/global_planner.hpp"
 #include "uav_nav_core/local_planner.hpp"
 #include "uav_nav_core/occupancy_map.hpp"
+#include "uav_nav_core/polyline.hpp"
 
 using namespace uav_nav_core;
 
@@ -120,6 +122,30 @@ TEST_F(Plugins, OmplLocalPlannersStopWhenCancelled)
       [t0]() {return std::chrono::steady_clock::now() - t0 > std::chrono::milliseconds(200);});
     EXPECT_TRUE(path.empty());
     EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(2));
+  }
+}
+
+TEST_F(Plugins, OmplLocalPlannersEndWhenTheyHaveTheStraightLine)
+{
+  // Nothing in the way: the first path is the straight line, or one into the goal tolerance
+  // that is no longer. Its cost is then not above the distance between start and goal, and
+  // OMPL 1.6's informed sampler returns only NaN states for it; AIT*'s sampling loop, which
+  // checks no termination condition, asked for a valid state forever (the planner server
+  // went silent for the rest of the flight, sim/bench). The solve must end in its time.
+  pluginlib::ClassLoader<LocalPlanner> loader("uav_nav_core", "uav_nav_core::LocalPlanner");
+  for (const std::string planner : {"abit_star", "ait_star"}) {
+    SCOPED_TRACE(planner);
+    auto local = localPlanner(loader, node_, planner);
+    auto world = std::make_shared<const CollisionWorld>(nullptr, Eigen::Vector3d(1.2, 1.2, 0.9));
+    const Eigen::Vector3d s(-7.96, 10.0, 1.68), g(-9.2, 9.2, 1.7);
+    const Bounds window{{-11.2, 7.2, 0.5}, {-5.96, 12.0, 4.0}};
+    const auto t0 = std::chrono::steady_clock::now();
+    const auto path = local->plan(world, window, s, g, 0.5, nullptr);
+    EXPECT_LT(std::chrono::steady_clock::now() - t0, std::chrono::seconds(2));
+    ASSERT_GE(path.size(), 2u);
+    EXPECT_TRUE(path.front().isApprox(s));
+    EXPECT_LE((path.back() - g).norm(), 0.3 + 1e-9);
+    EXPECT_LE(polylineLength(path), (g - s).norm() + 1e-6);
   }
 }
 
