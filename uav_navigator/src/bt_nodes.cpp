@@ -663,6 +663,106 @@ uav_nav_msgs::action::Wait::Goal Wait::makeGoal()
   return g;
 }
 
+ProgressRecoveryNode::ProgressRecoveryNode(const std::string & name, const BT::NodeConfig & config)
+: BT::ControlNode(name, config), logger_(rclcpp::get_logger("navigator"))
+{
+}
+
+BT::PortsList ProgressRecoveryNode::providedPorts()
+{
+  return {
+    BT::InputPort<int>("number_of_retries", 6, "recoveries before the navigation fails"),
+    BT::InputPort<double>(
+      "progress_distance", 1.0,
+      "[m] this much closer to the goal than at the last renewal renews the budget (<= 0: never)"),
+    BT::InputPort<geometry_msgs::msg::Point>("goal", "navigation goal in map_frame"),
+    BT::InputPort<ControllerState>("controller_state", "latest controller state"),
+  };
+}
+
+void ProgressRecoveryNode::halt()
+{
+  BT::ControlNode::halt();
+  current_child_ = 0;
+  retries_ = 0;
+  closest_ = renewed_at_ = std::numeric_limits<double>::infinity();
+}
+
+void ProgressRecoveryNode::track()
+{
+  geometry_msgs::msg::Point goal;
+  ControllerState state;
+  if (!getInput("goal", goal) || !getInput("controller_state", state)) {return;}
+  const double d = std::hypot(
+    std::hypot(state.position.x - goal.x, state.position.y - goal.y), state.position.z - goal.z);
+  if (std::isfinite(d)) {closest_ = std::min(closest_, d);}
+  if (!std::isfinite(renewed_at_)) {renewed_at_ = closest_;}
+}
+
+BT::NodeStatus ProgressRecoveryNode::tick()
+{
+  if (children_nodes_.size() != 2) {
+    throw BT::BehaviorTreeException("ProgressRecoveryNode '" + name() + "' needs 2 children");
+  }
+  const int max_retries = input<int>(*this, "number_of_retries", 6);
+  const double progress = input<double>(*this, "progress_distance", 1.0);
+  setStatus(BT::NodeStatus::RUNNING);
+  track();
+  while (true) {
+    const BT::NodeStatus status = children_nodes_[current_child_]->executeTick();
+    if (current_child_ == 0) {
+      switch (status) {
+        case BT::NodeStatus::SKIPPED:
+          halt();
+          return BT::NodeStatus::SKIPPED;
+        case BT::NodeStatus::SUCCESS:
+          haltChild(1);
+          halt();
+          return BT::NodeStatus::SUCCESS;
+        case BT::NodeStatus::RUNNING:
+          return BT::NodeStatus::RUNNING;
+        case BT::NodeStatus::FAILURE:
+          track();
+          if (progress > 0.0 && retries_ > 0 && closest_ <= renewed_at_ - progress) {
+            RCLCPP_INFO(
+              logger_, "%.1f m closer to the goal since the recoveries began again (now %.1f m "
+              "away): %d more allowed", renewed_at_ - closest_, closest_, max_retries);
+            retries_ = 0;
+            renewed_at_ = closest_;
+          }
+          if (retries_ >= max_retries) {
+            halt();
+            return BT::NodeStatus::FAILURE;
+          }
+          haltChild(0);
+          current_child_ = 1;
+          break;
+        default:
+          throw BT::LogicError("A child node must never return IDLE");
+      }
+    } else {
+      switch (status) {
+        case BT::NodeStatus::SKIPPED:
+          current_child_ = 0;
+          haltChild(1);
+          return BT::NodeStatus::FAILURE;
+        case BT::NodeStatus::RUNNING:
+          return BT::NodeStatus::RUNNING;
+        case BT::NodeStatus::SUCCESS:
+          haltChild(1);
+          ++retries_;
+          current_child_ = 0;
+          break;
+        case BT::NodeStatus::FAILURE:
+          halt();
+          return BT::NodeStatus::FAILURE;
+        default:
+          throw BT::LogicError("A child node must never return IDLE");
+      }
+    }
+  }
+}
+
 template class BehaviorAction<uav_nav_msgs::action::Climb>;
 template class BehaviorAction<uav_nav_msgs::action::BackUp>;
 template class BehaviorAction<uav_nav_msgs::action::Wait>;
@@ -678,4 +778,5 @@ BT_REGISTER_NODES(factory)
   factory.registerNodeType<uav_navigator::Climb>("Climb");
   factory.registerNodeType<uav_navigator::BackUp>("BackUp");
   factory.registerNodeType<uav_navigator::Wait>("Wait");
+  factory.registerNodeType<uav_navigator::ProgressRecoveryNode>("ProgressRecoveryNode");
 }

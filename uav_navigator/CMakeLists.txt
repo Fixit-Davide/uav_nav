@@ -90,6 +90,9 @@ if(BUILD_TESTING)
   target_link_libraries(test_navigator ${PROJECT_NAME})
   target_compile_definitions(test_navigator PRIVATE
     TREE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/behavior_trees")
+  # The recovery budget that progress renews, with stand-in children.
+  ament_add_gtest(test_progress_recovery test/test_progress_recovery.cpp TIMEOUT 60)
+  target_link_libraries(test_progress_recovery ${PROJECT_NAME}_bt_nodes)
 endif()
 
 ament_package()

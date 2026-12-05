@@ -18,13 +18,17 @@
 
   Then planning starts again from the hover point. A recovery that fails hands over to the
   next one at once (RoundRobin; wrap_around must be true: without it, Nav2's RoundRobin
-  reports FAILURE when its last child succeeds); after 6 recoveries the navigation is aborted.
+  reports FAILURE when its last child succeeds). After 6 recoveries without progress the
+  navigation is aborted: each time the vehicle has come 1 m closer to the goal than when the
+  count last started (ProgressRecoveryNode), it starts again. A leg through a crowd that
+  blocked the way every few metres was aborted with 6-8 m to go (sim/bench).
 -->
 <root BTCPP_format="4" main_tree_to_execute="NavigateWithRecovery">
   <BehaviorTree ID="NavigateWithRecovery">
     <Sequence name="Navigate">
       <WaitForAirborne controller_state="{controller_state}"/>
-      <RecoveryNode number_of_retries="6" name="NavigateRecovery">
+      <ProgressRecoveryNode number_of_retries="6" progress_distance="1.0" name="NavigateRecovery"
+                            goal="{goal}" controller_state="{controller_state}">
         <PipelineSequence name="PlanAndFollow">
           <RetryUntilSuccessful num_attempts="3" name="RetryPlan">
             <PlanSegment solve_time="0.5" max_solve_time="2.0" replan_distance="5.0"
@@ -46,7 +50,7 @@
                  raise_planning_to="6.5" planning_max_altitude="{max_altitude}"/>
           <BackUp name="BackUp" distance="3.0"/>
         </RoundRobin>
-      </RecoveryNode>
+      </ProgressRecoveryNode>
     </Sequence>
   </BehaviorTree>
 </root>
