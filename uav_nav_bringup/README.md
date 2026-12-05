@@ -212,7 +212,8 @@ $B/summarize.py /tmp/bench/main /tmp/bench/other    # one column per configurati
   the world's `.json`); contacts (the drone's centre within 0.35 m of a surface: its arms and
   propellers) and near misses (0.7 m) are counted as episodes. Within 0.7 m of a moving object
   it also checks `/dynamic_obstacles`: whether perception reported a box within 1 m of the
-  object's true centre (tracked), and how far off its position and speed were.
+  object's true centre, or one the true centre is inside, such as a coasting box (tracked),
+  and how far off its position and speed were.
 - `summarize.py`: tours completed, tour time (median and range), clearances, contacts, the
   share of close samples in which the object was tracked, and the stack's events per run
   (blocked paths, by moving objects, replans, recoveries, dodges, safety-filter episodes,
