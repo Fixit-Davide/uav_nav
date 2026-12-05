@@ -57,6 +57,9 @@ PlannerServer::PlannerServer(const rclcpp::NodeOptions & options)
   declare_parameter<double>("dynamic_obstacles.arrival.fast_speed", 1.5);
   declare_parameter<double>("dynamic_obstacles.arrival.slow_speed", 0.75);
   declare_parameter<double>("dynamic_obstacles.arrival.slack", 0.5);
+  // [s] more slack on both ends of each arrival window when planning than the controller
+  // checks paths with (hysteresis): see nav.yaml.
+  declare_parameter<double>("dynamic_obstacles.arrival.planning_slack", 0.0);
   declare_parameter<bool>("use_global", true);
   declare_parameter<std::string>("global_planner.plugin", "uav_planners::AStarPlanner");
   declare_parameter<std::string>("local_planner.plugin", "uav_planners::OmplLocalPlanner");
@@ -111,6 +114,8 @@ PlannerServer::CallbackReturn PlannerServer::on_configure(const rclcpp_lifecycle
     arrival_.fast_speed = get_parameter("dynamic_obstacles.arrival.fast_speed").as_double();
     arrival_.slow_speed = get_parameter("dynamic_obstacles.arrival.slow_speed").as_double();
     arrival_.slack = get_parameter("dynamic_obstacles.arrival.slack").as_double();
+    planning_slack_ =
+      std::max(0.0, get_parameter("dynamic_obstacles.arrival.planning_slack").as_double());
     raise_on_detour_ = get_parameter("route.raise_on_detour").as_double();
     over_seen_fraction_ = get_parameter("route.over_seen_fraction").as_double();
     use_global_ = get_parameter("use_global").as_bool();
@@ -340,7 +345,11 @@ std::shared_ptr<const uav_nav_core::CollisionWorld> PlannerServer::world(
     auto w = std::make_shared<uav_nav_core::CollisionWorld>(snap, plan_box_);
     auto moving = obstacles_sub_->moving(
       now(), obstacles_timeout_, prediction_time_, obstacle_margin_, arrival_, start);
-    if (const size_t n = moving.dropCovering(start, plan_box_)) {
+    const size_t n = moving.dropCovering(start, plan_box_);
+    // After the objects the vehicle is in are left out, as the controller leaves them out
+    // (with the same window): paths keep planning_slack clear of each object's time there.
+    moving.arrival.slack += planning_slack_;
+    if (n > 0) {
       // No way out of an object the vehicle starts in: every plan would fail at once. The
       // controller's dodge and safety filter keep clear of it; the plan goes round the rest.
       RCLCPP_INFO(
