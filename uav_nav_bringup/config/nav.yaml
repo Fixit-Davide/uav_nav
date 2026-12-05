@@ -265,6 +265,10 @@ planner_server:
       clearance_weight: 1.0           # used by "balanced"
       collision_check_resolution: 0.1 # [m]
       goal_tolerance: 0.3             # [m]
+      # [s] a solve still running this long after its solve_time is stopped (with the best
+      # path it found): an OMPL loop that does not check the time held the planner's thread
+      # for the rest of a flight. 0: off.
+      max_overrun: 1.0
       # shortcut: straight from each point to the farthest one in sight (not with the
       # balanced objective); bspline: OMPL's smoothing (kept only if collision free); none.
       simplify: shortcut

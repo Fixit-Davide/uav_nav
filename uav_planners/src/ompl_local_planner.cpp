@@ -1,6 +1,7 @@
 #include "uav_planners/ompl_local_planner.hpp"
 
 #include "uav_nav_core/polyline.hpp"
+#include "uav_planners/solve_deadline.hpp"
 
 #include <algorithm>
 #include <atomic>
@@ -123,6 +124,7 @@ void OmplLocalPlanner::configure(
   }
   batch_size_ = declareOrGet<int>(*node, name + ".batch_size", 100);
   if (batch_size_ < 1) {throw std::invalid_argument(name + ".batch_size must be >= 1");}
+  max_overrun_ = declareOrGet<double>(*node, name + ".max_overrun", 1.0);
   ompl::msg::setLogLevel(ompl::msg::LOG_WARN);
   RCLCPP_INFO(
     logger_, "%s, objective %s, %d samples per batch",
@@ -147,8 +149,10 @@ std::vector<Eigen::Vector3d> OmplLocalPlanner::plan(
   auto si = std::make_shared<ob::SpaceInformation>(space);
   // NaN fails no bounds comparison, so satisfiesBounds() accepts it: count such states.
   auto non_finite = std::make_shared<std::atomic<size_t>>(0);
+  auto deadline = std::make_shared<SolveDeadline>();
   si->setStateValidityChecker(
-    [w, si_raw = si.get(), non_finite](const ob::State * s) {
+    [w, si_raw = si.get(), non_finite, deadline](const ob::State * s) {
+      deadline->check();
       const Eigen::Vector3d p = toVec(s);
       if (!p.allFinite()) {++*non_finite; return false;}
       return si_raw->satisfiesBounds(s) && w->isFree(p);
@@ -242,7 +246,22 @@ std::vector<Eigen::Vector3d> OmplLocalPlanner::plan(
     ob::PlannerTerminationCondition([&cancelled]() {return cancelled && cancelled();}));
 
   const auto t0 = std::chrono::steady_clock::now();
-  const ob::PlannerStatus status = planner->solve(ptc);
+  // A solve still checking states max_overrun after solve_time is stuck in a loop that does
+  // not check the termination condition: it is stopped there, with the best path it had
+  // found (AIT* and ABIT* record each one in the problem definition as they find it).
+  ob::PlannerStatus status;
+  deadline->arm(max_overrun_ > 0.0 ? solve_time + max_overrun_ : 0.0);
+  try {
+    status = planner->solve(ptc);
+  } catch (const SolveDeadline::Overrun &) {
+    status = pdef->hasExactSolution() ?
+      ob::PlannerStatus::EXACT_SOLUTION : ob::PlannerStatus::TIMEOUT;
+    RCLCPP_WARN(
+      logger_, "Local solve still running %.1f s after its %.1f s: stopped (%s)",
+      max_overrun_, solve_time,
+      status == ob::PlannerStatus::EXACT_SOLUTION ? "its best path is used" : "no path");
+  }
+  deadline->disarm();
   if (*non_finite > 0) {
     RCLCPP_WARN(logger_, "OMPL produced %zu non-finite states (rejected)", non_finite->load());
   }

@@ -35,6 +35,7 @@ private:
   std::string objective_{"path_length_cost_to_go"};
   std::string planner_{"ait_star"};  // .planner: ait_star or abit_star
   int batch_size_{100};               // .batch_size: samples per batch
+  double max_overrun_{1.0};           // .max_overrun [s]: past solve_time, the solve is stopped
   rclcpp::Logger logger_{rclcpp::get_logger("OmplLocalPlanner")};
 };
 
