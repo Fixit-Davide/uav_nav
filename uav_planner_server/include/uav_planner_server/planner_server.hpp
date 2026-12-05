@@ -127,6 +127,7 @@ private:
   double obstacles_timeout_{0.5}, prediction_time_{2.0}, obstacle_margin_{0.1};
   bool timed_obstacles_{true};       // dynamic_obstacles.timed
   uav_nav_core::Arrival arrival_;    // dynamic_obstacles.arrival.*
+  double planning_slack_{0.0};       // dynamic_obstacles.arrival.planning_slack [s]
   double raise_on_detour_{1.5};      // route.raise_on_detour
   double over_seen_fraction_{0.6};   // route.over_seen_fraction
   double climb_weight_{0.0}, descent_weight_{0.0};  // of the global planner, for routeCost
