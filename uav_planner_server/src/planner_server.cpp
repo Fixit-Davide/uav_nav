@@ -49,6 +49,7 @@ PlannerServer::PlannerServer(const rclcpp::NodeOptions & options)
   // it: over a wall whose top is not seen yet, the route is blocked again as soon as more of
   // the wall is mapped (a tall wall: once per scan). 0: off.
   declare_parameter<double>("route.over_seen_fraction", 0.6);
+  declare_parameter<double>("route.unseen_over_detour", 2.0);
   declare_parameter<std::string>("dynamic_obstacles.topic", "");  // e.g. dynamic_obstacles
   declare_parameter<double>("dynamic_obstacles.timeout", 0.5);
   declare_parameter<double>("dynamic_obstacles.prediction_time", 2.0);
@@ -118,6 +119,7 @@ PlannerServer::CallbackReturn PlannerServer::on_configure(const rclcpp_lifecycle
       std::max(0.0, get_parameter("dynamic_obstacles.arrival.planning_slack").as_double());
     raise_on_detour_ = get_parameter("route.raise_on_detour").as_double();
     over_seen_fraction_ = get_parameter("route.over_seen_fraction").as_double();
+    unseen_over_detour_ = get_parameter("route.unseen_over_detour").as_double();
     use_global_ = get_parameter("use_global").as_bool();
     horizon_ = get_parameter("local.horizon").as_double();
     reuse_route_ = get_parameter("route_reuse.enabled").as_bool();
@@ -497,6 +499,7 @@ void PlannerServer::diagnose(diagnostic_updater::DiagnosticStatusWrapper & stat)
   stat.addf("plans above bounds.max z", "%zu", st.raised_top);
   stat.addf("routes raised over a detour", "%zu", st.raised_for_detour);
   stat.addf("routes over a wall refused (top not seen)", "%zu", st.over_unseen);
+  stat.addf("routes over a wall taken with its top not seen", "%zu", st.over_unseen_taken);
   if (obstacles_sub_ && obstacles_sub_->enabled()) {
     stat.addf("moving objects in the last plan", "%zu", st.last_obstacles);
     stat.addf("moving-object messages", "%zu", obstacles_sub_->received());
@@ -518,6 +521,34 @@ bool PlannerServer::unseenOverWall(
   std::lock_guard<std::mutex> lk(stats_mutex_);
   ++stats_.over_unseen;
   return true;
+}
+
+bool PlannerServer::overWallAllowed(
+  const uav_nav_core::CollisionWorld & world, const std::vector<Eigen::Vector3d> & over,
+  const std::vector<Eigen::Vector3d> & around, double top)
+{
+  const auto p = uav_nav_core::firstUnseenOverObstacle(
+    world, over, bounds_.min.z(), top, check_resolution_, over_seen_fraction_);
+  if (!p) {return true;}
+  const double over_len = uav_nav_core::polylineLength(over);
+  const double around_len = uav_nav_core::polylineLength(around);
+  std::lock_guard<std::mutex> lk(stats_mutex_);
+  // Over a wall whose top is not seen yet, the route may be blocked again by each scan that
+  // maps the wall higher (a few replans); the way around is taken instead, unless it is
+  // unseen_over_detour times as long or more: a maze whose walls are seen from between
+  // them only up to the lidar's 15 deg, where going round took 100 s more or timed out.
+  if (unseen_over_detour_ > 0.0 && around_len >= unseen_over_detour_ * over_len) {
+    RCLCPP_INFO(
+      get_logger(), "Flying over the wall at [%.1f, %.1f] although its top is not seen up to "
+      "%.1f m: %.1f m over, %.1f m around", p->x(), p->y(), p->z(), over_len, around_len);
+    ++stats_.over_unseen_taken;
+    return true;
+  }
+  RCLCPP_INFO(
+    get_logger(), "Not flying over the wall at [%.1f, %.1f]: its top is not seen up to %.1f m "
+    "(%.1f m over, %.1f m around)", p->x(), p->y(), p->z(), over_len, around_len);
+  ++stats_.over_unseen;
+  return false;
 }
 
 double PlannerServer::routeCost(const std::vector<Eigen::Vector3d> & r) const
@@ -608,7 +639,7 @@ PlannerServer::Plan PlannerServer::plan(
       high.max.z() = ceiling_;
       auto over = global_->plan(*w, high, start, goal);
       if (!over.empty() && routeCost(over) < routeCost(out.route) &&
-        !unseenOverWall(*w, over, top))
+        overWallAllowed(*w, over, out.route, top))
       {
         RCLCPP_INFO(
           get_logger(), "Route over: %.1f m up to %.1f m instead of %.1f m around",
