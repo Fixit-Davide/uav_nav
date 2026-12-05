@@ -115,12 +115,24 @@ env "${SLOT_ENV[@]}" timeout -k 20 1200 python3 "$HERE/bench.py" "$W" --trace "$
   > "$OUT/$TAG.bench.log" 2>&1 &
 bench=$!
 # A stack process that died ends the tour: the run is a crash, not a wait for the timeout.
+# So does a stack that is stuck (stuck.py: a planner that no longer answers, a silent
+# stack): the run is a failed tour at once, not 7-10 minutes of legs timing out.
+stuck=""
+tick=0
 while kill -0 "$bench" 2>/dev/null; do
   if grep -q 'process has died' "$S"; then
     sleep 2
     pkill -KILL -P "$bench" 2>/dev/null
     break
   fi
+  tick=$((tick + 1))
+  if [ $((tick % 5)) = 0 ] && stuck=$(python3 "$HERE/stuck.py" "$S"); then
+    echo "BENCH: stuck, run ended: $stuck" >> "$OUT/$TAG.bench.log"
+    pkill -KILL -P "$bench" 2>/dev/null
+    kill -KILL "$bench" 2>/dev/null
+    break
+  fi
+  stuck=""
   sleep 1
 done
 wait "$bench" 2>/dev/null
@@ -131,7 +143,7 @@ stop_slot
 died_at_exit=$(( $(count 'process has died' "$S") - died ))
 run=$(grep '"run"' "$OUT/$TAG.bench.log" | tail -1)
 [ -z "$run" ] && run='{"run": null}'
-line=$(python3 - "$TAG" "$setup_ok" "$died" "$died_at_exit" "$run" "$SLOT" "$infra" \
+line=$(python3 - "$TAG" "$setup_ok" "$died" "$died_at_exit" "$run" "$SLOT" "$infra" "$stuck" \
   "$(count 'Path blocked [0-9.]+ m' "$S")" "$(count 'Path blocked [0-9.]+ m ahead by a moving' "$S")" \
   "$(count 'REPLANNING' "$S")" "$(count 'RECOVERY:' "$S")" "$(count 'No path' "$S")" \
   "$(count 'Moving object coming' "$S")" "$(count 'Safety filter:' "$S")" \
@@ -143,8 +155,8 @@ ms = [float(v) for v in re.findall(r'per scan ([0-9.]+) ms insert', open(a.pop()
 keys = ['blocks', 'blocks_by_moving', 'replans', 'recoveries', 'no_path', 'dodges',
         'filter_episodes', 'filter_infeasible', 'unseen_slowdowns']
 r = {'tag': a[0], 'setup_ok': int(a[1]) > 0, 'died': int(a[2]), 'died_at_exit': int(a[3]),
-     **json.loads(a[4]), 'slot': int(a[5]), 'infra': int(a[6]) > 0,
-     **{k: int(v) for k, v in zip(keys, a[7:])},
+     **json.loads(a[4]), 'slot': int(a[5]), 'infra': int(a[6]) > 0, 'stuck': a[7] or None,
+     **{k: int(v) for k, v in zip(keys, a[8:])},
      'map_insert_ms': round(statistics.median(ms), 1) if ms else None}
 print(json.dumps(r))
 EOF
