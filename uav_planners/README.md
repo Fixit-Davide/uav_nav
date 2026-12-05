@@ -140,6 +140,11 @@ colcon test --packages-select uav_planners && colcon test-result --verbose
   solve at such a path (the objective's cost threshold is the straight distance; no path
   can be meaningfully shorter). NaN states that still come are rejected before the
   collision check and counted in a warning.
+- **A hard deadline on every solve:** an OMPL loop that does not check the termination
+  condition still checks states, so the validity checker stops a solve still running
+  `max_overrun` (1 s) after its `solve_time`, and the best path found so far is used (AIT\*
+  and ABIT\* record each path as they find it). With the fix above removed, the NaN loop was
+  stopped this way after 1.5 s of a 0.5 s solve.
 - **Unknown space is free:** A\* routes through space nothing has seen. Raised routes over a
   detour fly over walls (whose top has been seen: `route.over_seen_fraction`) into space the
   lidar has not seen behind them; the controller slows
