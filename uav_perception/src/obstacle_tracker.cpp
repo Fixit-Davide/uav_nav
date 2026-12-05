@@ -468,9 +468,16 @@ std::vector<uint8_t> ObstacleTracker::update(
       tr.floating_scans = 0;
       tr.floating = tr.floating && tr.grounded_scans < options_.floating_confirm;
     }
-    const bool vote = tr.velocity.head<2>().norm() >= options_.min_speed &&
-      (tr.position - tr.first_position).head<2>().norm() >= options_.min_displacement &&
-      tr.free_fraction >= options_.min_free_fraction && !tr.near_structure;
+    const double speed = tr.velocity.head<2>().norm();
+    const double travelled = (tr.position - tr.first_position).head<2>().norm();
+    // A floating, object-sized track that has travelled far: moving whatever its own trail
+    // left in the map (TrackerOptions::floating_min_displacement).
+    const bool flew = options_.floating_min_displacement > 0.0 && tr.floating &&
+      speed >= options_.min_speed && travelled >= options_.floating_min_displacement &&
+      tr.size.head<2>().maxCoeff() <= options_.floating_max_size;
+    const bool vote = flew || (speed >= options_.min_speed &&
+      travelled >= options_.min_displacement &&
+      tr.free_fraction >= options_.min_free_fraction && !tr.near_structure);
     // While the sensor pose is unsteady (fast turn or climb) the scan may be misplaced by a
     // voxel or two: such a scan neither adds nor takes away a vote.
     tr.votes = nextVotes(tr.votes, vote, steady);

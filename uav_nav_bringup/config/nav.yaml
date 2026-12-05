@@ -199,6 +199,12 @@ perception:
       # reaches down to ground_z (not for floating tracks), so a track born from a person's
       # top has the person's height and centre. The first view not cut there replaces it.
       cut_to_ground: true
+      # A floating track no larger than floating_max_size that has travelled
+      # floating_min_displacement at min_speed or more is moving without the free-space and
+      # structure tests: a ball swinging through the same space failed them on its own earlier
+      # passes, mapped before it was called moving, and was never tracked (sim/bench). 0: off.
+      floating_min_displacement: 1.5  # [m]
+      floating_max_size: 1.2          # [m]
     # Scans taken while the sensor turns or climbs faster than this do not count towards
     # calling a track moving: the pose, and so where the scan lands in the map, is least sure.
     steady:
