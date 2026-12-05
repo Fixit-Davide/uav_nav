@@ -1,7 +1,8 @@
 // The behavior server node against a fake controller (state topic and follow_path action) in
-// the same process: a new request preempts the running behaviour instead of being refused, and
-// a climb whose path stays blocked fails after blocked_timeout instead of waiting for the
-// tree's timeout. Everything is spun from the test thread.
+// the same process: a new request preempts the running behaviour instead of being refused, a
+// climb whose path stays blocked fails after blocked_timeout instead of waiting for the
+// tree's timeout, and moving objects are checked as the planner and the controller check them.
+// Everything is spun from the test thread.
 #include <gtest/gtest.h>
 
 #include <chrono>
@@ -16,6 +17,7 @@
 #include "uav_behavior_server/behavior_server.hpp"
 #include "uav_nav_core/occupancy_map.hpp"
 #include "uav_nav_core/voxel_map.hpp"
+#include "uav_nav_msgs/msg/dynamic_obstacle_array.hpp"
 
 using namespace std::chrono_literals;
 using uav_behavior_server::BehaviorServer;
@@ -23,6 +25,8 @@ using Climb = BehaviorServer::Climb;
 using Wait = BehaviorServer::Wait;
 using FollowPath = BehaviorServer::FollowPath;
 using ControllerState = BehaviorServer::ControllerState;
+using uav_nav_msgs::msg::DynamicObstacle;
+using uav_nav_msgs::msg::DynamicObstacleArray;
 
 namespace
 {
@@ -57,6 +61,7 @@ protected:
       // The full voxel_map message carries no seen layer; the climb geometry is tested in
       // test_behaviors.
       {"climb.require_seen", false},
+      {"dynamic_obstacles.topic", "dynamic_obstacles"},
     });
     server_ = std::make_shared<BehaviorServer>(opts);
     node_ = rclcpp::Node::make_shared("fake_controller");
@@ -65,6 +70,7 @@ protected:
 
     state_pub_ = node_->create_publisher<ControllerState>(
       "/controller_server/state", rclcpp::QoS(1).transient_local());
+    obstacles_pub_ = node_->create_publisher<DynamicObstacleArray>("dynamic_obstacles", 10);
     map_pub_ = node_->create_publisher<uav_nav_core::VoxelMap>(
       "voxel_map", uav_nav_core::voxelMapQoS());
     follow_srv_ = rclcpp_action::create_server<FollowPath>(
@@ -107,6 +113,26 @@ protected:
     s.state = ControllerState::HOVER;
     s.position.z = s.hold_position.z = 1.0;
     state_pub_->publish(s);
+  }
+
+  // One moving object, stamped now, as the perception publishes them.
+  void publishObstacle(
+    const Eigen::Vector3d & centre, const Eigen::Vector3d & size, const Eigen::Vector3d & velocity,
+    bool floating)
+  {
+    DynamicObstacleArray a;
+    a.header.frame_id = "map";
+    a.header.stamp = server_->now();
+    DynamicObstacle o;
+    o.id = 1;
+    o.position.x = centre.x(); o.position.y = centre.y(); o.position.z = centre.z();
+    o.size.x = size.x(); o.size.y = size.y(); o.size.z = size.z();
+    o.velocity.x = velocity.x(); o.velocity.y = velocity.y(); o.velocity.z = velocity.z();
+    o.floating = floating;
+    a.obstacles.push_back(o);
+    ASSERT_TRUE(spinUntil([this] {return obstacles_pub_->get_subscription_count() > 0;}));
+    obstacles_pub_->publish(a);
+    spinFor(100ms);
   }
 
   template<typename Pred>
@@ -171,6 +197,7 @@ protected:
   rclcpp::Node::SharedPtr node_;
   rclcpp::Publisher<ControllerState>::SharedPtr state_pub_;
   rclcpp::Publisher<uav_nav_core::VoxelMap>::SharedPtr map_pub_;
+  rclcpp::Publisher<DynamicObstacleArray>::SharedPtr obstacles_pub_;
   rclcpp_action::Server<FollowPath>::SharedPtr follow_srv_;
   std::vector<std::shared_ptr<rclcpp_action::ServerGoalHandle<FollowPath>>> follows_;
   rclcpp_action::Client<Climb>::SharedPtr climb_client_;
@@ -246,6 +273,40 @@ TEST_F(BehaviorServerNode, ABlockThatClearsDoesNotFailTheClimb)
   follows_[0]->succeed(std::make_shared<FollowPath::Result>());
   ASSERT_TRUE(spinUntil([&] {return climb->result.has_value();}));
   EXPECT_EQ(climb->result->code, rclcpp_action::ResultCode::SUCCEEDED);
+}
+
+TEST_F(BehaviorServerNode, AClimbStartsInsideTheMovingObjectTheVehicleIsIn)
+{
+  // A person walking past, 0.4 m from the hovering vehicle: the vehicle's box is in theirs.
+  // The planner and the controller leave such an object to the dodge and the safety filter;
+  // so does the climb (swept over 1 s, it failed the climb at its first step).
+  publishObstacle({0.4, 0.0, 0.9}, {0.6, 0.6, 1.8}, {0.5, 0.0, 0.0}, false);
+  Climb::Goal c;
+  c.height = 1.0;
+  c.dwell_time = 0.1;
+  auto climb = send<Climb>(climb_client_, c);
+  ASSERT_NO_FATAL_FAILURE(accepted(0));
+  EXPECT_FALSE(climb->result);
+  const auto & poses = follows_[0]->get_goal()->path.poses;
+  ASSERT_EQ(poses.size(), 2u);
+  EXPECT_NEAR(poses.back().pose.position.z, 2.0, 1e-6);
+}
+
+TEST_F(BehaviorServerNode, AClimbStopsBelowAMovingObjectAboveTheVehicle)
+{
+  // A ball hanging 1 m above the vehicle (floating: its own height), clear of the vehicle's
+  // box where it hovers: not left out, so the climb stops below it.
+  publishObstacle({0.0, 0.0, 2.0}, {0.6, 0.6, 0.6}, {0.0, 0.0, 0.0}, true);
+  Climb::Goal c;
+  c.height = 1.0;
+  c.dwell_time = 0.1;
+  auto climb = send<Climb>(climb_client_, c);
+  ASSERT_NO_FATAL_FAILURE(accepted(0));
+  const auto & poses = follows_[0]->get_goal()->path.poses;
+  ASSERT_EQ(poses.size(), 2u);
+  // Box top (z + 0.2) below the ball's bottom less its margin (2.0 - 0.3 - 0.1).
+  EXPECT_LE(poses.back().pose.position.z + 0.2, 1.6 + 1e-6);
+  EXPECT_GE(poses.back().pose.position.z, 1.3 - 1e-6);
 }
 
 int main(int argc, char ** argv)

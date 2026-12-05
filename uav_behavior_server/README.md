@@ -42,6 +42,15 @@ only node that commands the vehicle. One behaviour runs at a time; each first wa
   Succeeds either way (`cleared` tells which); with nothing moving nearby it ends after half
   a second.
 
+Climb and back-up check moving objects as the planner and the controller do
+(`dynamic_obstacles.timed`): each object where it will be while the vehicle may be at each
+point of the way, timed from the hover point (`dynamic_obstacles.arrival`), and the objects
+the vehicle is already in (their box meets the planner's, `robot.size` + 2
+`robot.planning_margin`) left to the controller's dodge and safety filter. Before, every
+object was swept over 1 s: in the dynamic worlds of `sim/bench` the hover point was inside
+one in 27 of the 30 climbs and back-ups that failed, at their first step. With
+`dynamic_obstacles.timed` false they are swept over 1 s, as before.
+
 `behaviors.hpp` holds the geometry (climb altitude, way back, trail) without ROS;
 `behavior_server.hpp` the node.
 

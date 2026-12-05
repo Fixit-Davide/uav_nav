@@ -95,7 +95,9 @@ private:
   void finish(uint16_t code, const std::string & msg);
   bool hovering() const;
   bool airborne() const;
-  std::shared_ptr<const uav_nav_core::CollisionWorld> world(const rclcpp::Time & t) const;
+  // The map and the moving objects for a behaviour starting at `start` (the hover point).
+  std::shared_ptr<const uav_nav_core::CollisionWorld> world(
+    const rclcpp::Time & t, const Eigen::Vector3d & start) const;
   // Moving objects within `radius` of the vehicle now.
   size_t obstaclesNear(const rclcpp::Time & t, double radius) const;
   void diagnose(diagnostic_updater::DiagnosticStatusWrapper & stat);
@@ -109,7 +111,10 @@ private:
   double climb_step_{0.1}, climb_min_height_{0.3};
   bool climb_require_seen_{true};
   double back_up_min_distance_{0.5}, back_up_step_{0.1};
-  double obstacles_timeout_{0.5}, obstacle_margin_{0.1};
+  double obstacles_timeout_{0.5}, obstacle_margin_{0.1}, prediction_time_{2.0};
+  bool timed_obstacles_{true};
+  uav_nav_core::Arrival arrival_;
+  Eigen::Vector3d plan_box_{1.2, 1.2, 0.9};  // the planner's box: robot.size + 2 robot.planning_margin
 
   // ROS interfaces
   rclcpp_action::Server<Climb>::SharedPtr climb_server_;
