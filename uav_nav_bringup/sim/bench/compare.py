@@ -15,9 +15,11 @@ can pile up a dozen contacts, so legs and contacts are not independent of each o
 - tour time: completed tours divided by the baseline's median for their world, medians
   compared with a permutation test, and the slowdown must also exceed max_slowdown;
 - crashes: runs where a stack process died, more than the baseline.
+- near misses per run (within 0.7 m): reported as worse or better, never failing: five times
+  as frequent as contacts, so a change in how close the drone gets shows in them first.
 The same tests the other way round mark what got better. Within each world the failed-tour
-and tour-time tests only warn: a world has too few runs to fail on (add runs of that world to
-settle it). Runs whose simulation fell below min_rtf of real time are warned about too.
+and tour-time tests only warn, at per_world_alpha: a world has too few runs to fail on (add
+runs of that world to settle it). Runs whose simulation fell below min_rtf of real time are warned about too.
 Runs the simulation itself broke (run_one.sh records them apart, in infra.jsonl, and
 run_suite.sh flies them again) are not results of either side.
 """
@@ -77,6 +79,7 @@ def stats(rows):
         'missed': sum(r['legs'] - r['reached'] for r in runs),
         'contacts': contacts,
         'near': sum(r['mover_near_misses'] + r['static_near_misses'] for r in runs),
+        'near_runs': [r['mover_near_misses'] + r['static_near_misses'] for r in runs],
         'times': [r['time_s'] for r in runs if r['reached'] == r['legs']],
         'crashed': sum(r['died'] > 0 for r in rows),
         'recoveries': [r['recoveries'] for r in rows],
@@ -108,6 +111,7 @@ def main():
     a = ap.parse_args()
     gate = yaml.safe_load(Path(a.gate).read_text())
     alpha = gate['alpha']
+    world_alpha = gate.get('per_world_alpha', alpha)
     base, cand = load(a.base), load(a.candidate)
     worlds = [w for w in base if w in cand and base[w] and cand[w]]
     if not worlds:
@@ -127,15 +131,17 @@ def main():
             norm_c += [t / ref for t in sc['times']]
         # The same tests within the world: too few runs to fail on (with five worlds, one
         # of them would come out worse by chance alone far too often), so a warning to look
-        # at, or to settle with more runs of that world.
+        # at, or to settle with more runs of that world. Each at per_world_alpha: two suites
+        # of the same code (main 8985d6b, 2026-12-06) had world medians 25 % apart, and at
+        # alpha in every world four suites in ten would warn by chance.
         p = fisher_greater(sb['failed'], sb['runs'], sc['failed'], sc['runs'])
-        if p < alpha:
+        if p < world_alpha:
             warnings.append(f'{w}: more failed tours ({sc["failed"]}/{sc["runs"]} vs '
                             f'{sb["failed"]}/{sb["runs"]}, p {p:.3f})')
         if ref and sc['times']:
             slow = statistics.median(sc['times']) / ref - 1
             p = permutation_greater(sb['times'], sc['times'])
-            if p < alpha and slow > gate['tour_time']['max_slowdown']:
+            if p < world_alpha and slow > gate['tour_time']['max_slowdown']:
                 warnings.append(f'{w}: tours {slow:.0%} slower (median, p {p:.3f})')
         for name, s in (('base', sb), ('candidate', sc)):
             rows.append([w if name == 'base' else '', name, s['runs'], s['failed'],
@@ -150,6 +156,8 @@ def main():
     keys = ('runs', 'failed', 'legs', 'missed', 'contacts', 'crashed')
     B = {k: tot(sb_all, k) for k in keys}   # contacts: the per-run lists, joined
     C = {k: tot(sc_all, k) for k in keys}
+    B['near_runs'] = sum((s['near_runs'] for s in sb_all), [])
+    C['near_runs'] = sum((s['near_runs'] for s in sc_all), [])
     checks = []
 
     def verdict(p_worse, p_better, large=True):
@@ -170,6 +178,16 @@ def main():
     per_run = lambda s: mean(s['contacts']) if s['contacts'] else 0.0  # noqa: E731
     checks.append(['contacts per run', f'{per_run(B):.2f}', f'{per_run(C):.2f}', f'{pw:.3f}',
                    verdict(pw, pb)])
+
+    # Near misses (within 0.7 m) come five times as often as contacts: a change in how close
+    # the drone gets shows in them long before contacts can (a 50 % cut: seen in 85 % of
+    # suites against 29 % for contacts, same-code pair of 2026-12-06). Reported, never failing.
+    pw = permutation_greater(B['near_runs'], C['near_runs'], mean)
+    pb = permutation_greater([-x for x in B['near_runs']], [-x for x in C['near_runs']], mean)
+    nr = lambda v: mean(v) if v else 0.0  # noqa: E731
+    near_verdict = 'worse' if pw < alpha else 'better' if pb < alpha else 'pass'
+    checks.append(['near misses per run (not gated)', f"{nr(B['near_runs']):.2f}",
+                   f"{nr(C['near_runs']):.2f}", f'{pw:.3f}', near_verdict])
 
     slowdown = statistics.median(norm_c) - statistics.median(norm_b) if norm_b and norm_c else 0.0
     pw = permutation_greater(norm_b, norm_c)
