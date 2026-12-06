@@ -19,11 +19,13 @@
 #include <chrono>
 #include <deque>
 #include <cstdint>
+#include <limits>
 #include <memory>
 #include <optional>
 #include <string>
 
 #include <behaviortree_cpp/action_node.h>
+#include <behaviortree_cpp/control_node.h>
 #include <geometry_msgs/msg/point.hpp>
 #include <nav_msgs/msg/path.hpp>
 #include <rclcpp/rclcpp.hpp>
@@ -54,6 +56,33 @@ public:
 
 private:
   bool airborne();
+  rclcpp::Logger logger_;
+};
+
+// Nav2's RecoveryNode (two children: the navigation, then the recoveries), with its budget of
+// number_of_retries recoveries renewed whenever the vehicle makes progress: when a recovery is
+// about to start and the vehicle has come within progress_distance less of the goal than it had
+// when the budget was last renewed (its closest approach so far, from controller_state), the
+// count starts again. A crowd that blocks the way every few metres no longer aborts a leg
+// that is getting there; a vehicle that gets no closer still runs out after number_of_retries.
+// Every renewal needs a new closest approach, so it cannot go on forever. Halting (a new goal,
+// the end of the tree) resets everything.
+class ProgressRecoveryNode : public BT::ControlNode
+{
+public:
+  ProgressRecoveryNode(const std::string & name, const BT::NodeConfig & config);
+  static BT::PortsList providedPorts();
+  void halt() override;
+
+private:
+  BT::NodeStatus tick() override;
+  // The vehicle's closest approach to the goal so far, from the latest controller state.
+  void track();
+
+  size_t current_child_{0};
+  int retries_{0};
+  double closest_{std::numeric_limits<double>::infinity()};    // [m] so far
+  double renewed_at_{std::numeric_limits<double>::infinity()};  // [m] closest when last renewed
   rclcpp::Logger logger_;
 };
 

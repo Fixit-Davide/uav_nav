@@ -26,7 +26,7 @@ outcome. What happens in between is the tree, read from `bt.xml_file`:
 ```
 Sequence
 ├── WaitForAirborne                      RUNNING until the controller hovers (after takeoff)
-└── RecoveryNode (6)                     on failure: one recovery, then the pipeline again
+└── ProgressRecoveryNode (6, 1 m)        on failure: one recovery, then the pipeline again
     ├── PipelineSequence                 ticks both children every cycle once the first succeeded
     │   ├── RetryUntilSuccessful (3)
     │   │   └── PlanSegment              plans when needed, SUCCESS at once when not
@@ -68,7 +68,13 @@ without the behavior server.
 A new goal sent mid-flight is handled the same way: the drone keeps flying the old path
 until the plan to the new goal is spliced on. When every retry fails, the pipeline fails,
 FollowPath is halted (the drone stops along the path and hovers) and a recovery runs; after
-six recoveries the navigation is aborted. A PX4 failsafe or a pilot takeover ends the
+six recoveries without progress the navigation is aborted. **ProgressRecoveryNode** is Nav2's
+`RecoveryNode` with that count started again whenever the drone has come `progress_distance`
+(1 m) closer to the goal than when it last started (its closest approach, from the controller
+state). In the dynamic worlds of `sim/bench`, a leg through a crowd that blocked the way every
+few metres had been aborted after six recoveries, with the route down from 18 to 9 m and from
+15 to 6 m. A drone that gets no closer still runs out after six, and every renewal needs a new
+closest approach. A PX4 failsafe or a pilot takeover ends the
 navigation at once, without recoveries.
 
 ## Goals
