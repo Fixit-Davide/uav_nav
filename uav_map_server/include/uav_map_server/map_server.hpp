@@ -106,6 +106,8 @@ private:
   std::shared_ptr<const uav_nav_core::OccupancySnapshot> last_snapshot_;
   std::vector<Eigen::Vector3d> cloud_points_, free_ends_;
   double no_return_range_{0.0}, no_return_max_error_{0.035};
+  size_t no_return_channels_{0};  // no_return.channels: only clouds with this many rows (0: any)
+  size_t lidar_scans_since_log_{0}, cleared_scans_since_log_{0};  // for the periodic log
   LidarGeometry lidar_geometry_;
   std::optional<Eigen::Vector3d> last_origin_;  // sensor position of the last scan
 

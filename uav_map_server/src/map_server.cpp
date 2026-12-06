@@ -49,6 +49,7 @@ MapServer::MapServer(const rclcpp::NodeOptions & options)
   declare_parameter<std::vector<double>>("no_return.horizontal_fov", {-3.14159265358979, 3.14159265358979});
   declare_parameter<std::vector<double>>("no_return.vertical_fov", {-0.2618, 0.2618});
   declare_parameter<double>("no_return.max_error", 0.035);
+  declare_parameter<int>("no_return.channels", 0);  // 0: any cloud on topics.cloud
 }
 
 MapServer::~MapServer() = default;
@@ -89,6 +90,7 @@ MapServer::CallbackReturn MapServer::on_configure(const rclcpp_lifecycle::State 
   marker_max_z_ = get_parameter("markers.max_z").as_double();
   no_return_range_ = std::max(0.0, get_parameter("no_return.range").as_double());
   no_return_max_error_ = get_parameter("no_return.max_error").as_double();
+  no_return_channels_ = static_cast<size_t>(std::max<int64_t>(0, get_parameter("no_return.channels").as_int()));
   {
     const auto h = get_parameter("no_return.horizontal_fov").as_double_array();
     const auto v = get_parameter("no_return.vertical_fov").as_double_array();
@@ -285,7 +287,12 @@ void MapServer::cloudCallback(
     cloud_points_.push_back(rot * Eigen::Vector3d(*x, *y, *z) + origin);
   }
   free_ends_.clear();
-  if (lidar && no_return_range_ > 0.0) {
+  // With perception, the depth camera's cloud comes on the same topic as the lidar's
+  // (static_points): only a cloud with the lidar's rows is the lidar's.
+  const bool lidar_cloud = lidar &&
+    (no_return_channels_ == 0 || static_cast<size_t>(msg->height) == no_return_channels_);
+  lidar_scans_since_log_ += lidar_cloud;
+  if (lidar_cloud && no_return_range_ > 0.0) {
     // Rays with nothing within the lidar's range: free space up to no_return.range.
     const auto rays = findNoReturnRays(*msg, lidar_geometry_);
     if (rays.checked > 0 && rays.max_error > no_return_max_error_) {
@@ -296,6 +303,7 @@ void MapServer::cloudCallback(
         static_cast<size_t>(msg->height), static_cast<size_t>(msg->width));
       ++diag_no_return_rejected_;
     } else {
+      cleared_scans_since_log_ += !rays.far.empty();
       free_ends_.reserve(rays.far.size());
       for (const auto & d : rays.far) {free_ends_.push_back(origin + rot * d * no_return_range_);}
       diag_no_return_rays_ += rays.far.size();
@@ -322,11 +330,14 @@ void MapServer::cloudCallback(
     RCLCPP_INFO(
       get_logger(), "Map: %zu scans, %zu occupied voxels, %.2f MB; per scan %.2f ms insert + "
       "%.2f ms snapshot and publish (%zu intra-process / %zu total subscribers), %zu voxels "
-      "unseen under new obstacles", scans_total_,
+      "unseen under new obstacles, %zu of %zu lidar scans cleared along rays without a return",
+      scans_total_,
       last_snapshot_->size(), static_cast<double>(map_->memoryUsage()) / (1024.0 * 1024.0),
       insert_ms_sum_ / n, snapshot_ms_sum_ / n, map_pub_->get_intra_process_subscription_count(),
-      map_pub_->get_subscription_count(), map_->unseenBelowNew());
+      map_pub_->get_subscription_count(), map_->unseenBelowNew(), cleared_scans_since_log_,
+      lidar_scans_since_log_);
     insert_ms_sum_ = snapshot_ms_sum_ = 0.0;
+    lidar_scans_since_log_ = cleared_scans_since_log_ = 0;
     scans_since_log_ = 0;
   }
 }

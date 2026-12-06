@@ -100,6 +100,10 @@ map_server:
       horizontal_fov: [-3.14159, 3.14159]   # sim/models/x500_lidar_3d/model.sdf
       vertical_fov: [-0.2618, 0.2618]
       max_error: 0.035
+      # Rows of the lidar's cloud (channels); other clouds on topics.cloud are not checked.
+      # With perception the depth camera's cloud comes on the same topic (static_points),
+      # failed the check and logged "Not clearing along rays without a return". 0: any.
+      channels: 16
     republish_period: 1.0             # [s] republish the map when it did not change
     updates:
       keyframe_period: 5.0            # [s] whole map on voxel_map_updates (late joiners, bags)
