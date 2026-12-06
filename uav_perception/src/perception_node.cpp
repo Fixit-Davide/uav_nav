@@ -1,4 +1,5 @@
 #include "uav_perception/perception_node.hpp"
+#include "uav_perception/static_cloud.hpp"
 
 #include <algorithm>
 #include <chrono>
@@ -407,42 +408,17 @@ bool PerceptionNode::steadySince(
 size_t PerceptionNode::publishStatic(
   const sensor_msgs::msg::PointCloud2 & msg, const std::vector<uint8_t> & dynamic)
 {
-  // The scan without the points of moving objects, bytes as they came.
+  // The scan without the points of moving objects, bytes as they came, layout kept (their
+  // x, y, z NaN): the map server finds the lidar's rays without a return only in an
+  // organized cloud. Dropping the points made every scan with a moving object in it one
+  // row, and the space those objects had crossed in the open was never cleared again.
   const size_t n = static_cast<size_t>(msg.width) * msg.height;
   std::vector<uint8_t> drop(n, 0);
-  size_t removed = 0;
   for (size_t k = 0; k < dynamic.size(); ++k) {
-    if (dynamic[k]) {
-      drop[index_[k]] = 1;
-      ++removed;
-    }
+    if (dynamic[k]) {drop[index_[k]] = 1;}
   }
   auto cloud = std::make_unique<sensor_msgs::msg::PointCloud2>();
-  cloud->header = msg.header;
-  cloud->fields = msg.fields;
-  cloud->is_bigendian = msg.is_bigendian;
-  cloud->point_step = msg.point_step;
-  cloud->is_dense = msg.is_dense;
-  if (removed == 0) {
-    cloud->height = msg.height;
-    cloud->width = msg.width;
-    cloud->row_step = msg.row_step;
-    cloud->data = msg.data;
-  } else {
-    cloud->height = 1;
-    cloud->width = static_cast<uint32_t>(n - removed);
-    cloud->row_step = cloud->width * cloud->point_step;
-    cloud->data.resize(static_cast<size_t>(cloud->row_step));
-    // Organised clouds are read row by row; unorganised ones are one row.
-    const size_t step = msg.point_step;
-    uint8_t * dst = cloud->data.data();
-    for (size_t i = 0; i < n; ++i) {
-      if (drop[i]) {continue;}
-      const size_t row = msg.width ? i / msg.width : 0, col = msg.width ? i % msg.width : 0;
-      std::memcpy(dst, msg.data.data() + row * msg.row_step + col * step, step);
-      dst += step;
-    }
-  }
+  const size_t removed = uav_perception::withoutPoints(msg, drop, *cloud);
   static_pub_->publish(std::move(cloud));
   return removed;
 }

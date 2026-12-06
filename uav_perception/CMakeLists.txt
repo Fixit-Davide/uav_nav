@@ -31,7 +31,7 @@ target_include_directories(obstacle_tracker PUBLIC
 )
 target_link_libraries(obstacle_tracker PUBLIC uav_nav_core::uav_nav_core)
 
-add_library(${PROJECT_NAME} SHARED src/perception_node.cpp)
+add_library(${PROJECT_NAME} SHARED src/perception_node.cpp src/static_cloud.cpp)
 target_link_libraries(${PROJECT_NAME}
   obstacle_tracker
   uav_nav_core::uav_nav_core
@@ -63,6 +63,9 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_obstacle_tracker test/test_obstacle_tracker.cpp)
   target_link_libraries(test_obstacle_tracker obstacle_tracker)
+  ament_add_gtest(test_static_cloud test/test_static_cloud.cpp src/static_cloud.cpp)
+  target_include_directories(test_static_cloud PRIVATE include)
+  target_link_libraries(test_static_cloud ${sensor_msgs_TARGETS})
 endif()
 
 ament_package()
