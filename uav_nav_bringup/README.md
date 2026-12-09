@@ -146,10 +146,13 @@ $B/compare.py BASE_OUT CANDIDATE_OUT    # two suites' results: tables, checks, P
   The unit is the run, not the leg or the contact: a run that goes wrong misses all its
   remaining legs and can pile up a dozen contacts, and counted per leg, two such runs of the
   same code failed main against itself. The thresholds are in `gate.yaml`. Within each world
-  it only warns: with 5 or 6 runs a world, one of five worlds would come out worse by chance
-  too often to fail on. A warning is settled by more runs of that world. It also warns about
-  runs whose simulation fell below 0.9 of real time, and reports the targets the stack is
-  working towards (98 % of the goals, 0.1 contacts per run).
+  it only warns, at p < 0.02 (`per_world_alpha`): two suites of the same code had world
+  medians up to 25 % apart. A warning is settled by more runs of that world. It reports near
+  misses per run (within 0.7 m) as better or worse but never fails on them. They come five
+  times as often as contacts, which are too rare for a suite to show an improvement in (a
+  50 % cut in 29 % of suites; near misses, 85 %; `gate.yaml` has the figures). It also warns
+  about runs whose simulation fell below 0.9 of real time, and reports the targets the
+  stack is working towards (98 % of the goals, 0.1 contacts per run).
 - `bench_pr.sh`: the above for a pull request, with the report in
   `~/.cache/uav_nav_bench/reports/pr<N>-<commit>.md`. A PR that changes only documentation,
   tests, the benchmark or its worlds is not flown (`--force` flies it). It is not run by

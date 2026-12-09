@@ -7,6 +7,20 @@
 # (more runs per world in suite.txt) catches smaller ones.
 alpha: 0.1
 
+# The per-world warnings (failed tours, tour time within one world) at this p each. Two suites
+# of the same code (main 8985d6b, 2026-12-06, 26 runs each) had world medians up to 25 % apart
+# (dynamic_compact_2 223 -> 166 s, dynamic_compact_4 182 -> 222 s); a world's tour times spread
+# 12-18 % from run to run. At alpha in each of five worlds, four suites in ten would warn by
+# chance; 0.02 (alpha over the five worlds) keeps that near one in ten.
+per_world_alpha: 0.02
+
+# What a suite of this size can see (resampled from that pair, one-sided tests at alpha):
+# - tour time, pooled: 10 % slower in 93 % of suites, and 7-11 % false alarms;
+# - contacts (about 0.3 per run): 50 % fewer in 29 % of suites, 25 % fewer in 11 %. Contacts
+#   are too rare to show an improvement; with 20 runs per world, 50 % in 83 %;
+# - near misses (about 1.8 per run, reported, not gated): 50 % fewer in 85 %, 25 % in 32 %
+#   (58 % with 10 runs per world).
+
 # Failed tours: runs that missed a goal or whose stack died (Fisher's exact test on runs, not
 # legs: a run that goes wrong misses all its remaining legs at once).
 failed_tours: {}
