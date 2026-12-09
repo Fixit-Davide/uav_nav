@@ -49,9 +49,11 @@ wraps it.
   below were not occupied: pose jitter pushes a wall's points a voxel off its face, or just
   above its top, and those must not count.
 - **Partial views and jumps:** close to the drone only a person's head may be above the
-  lidar's lower edge. A view showing less than half of a track's height keeps the track
-  matched (its points are still left out of the map) but does not move its estimate, and the
-  velocity changes by `max_accel` (4 m/s²) × dt at most per scan.
+  lidar's lower edge. A view showing less than half of a track's height, and within it, is
+  matched by its horizontal distance (its centre is not at the box's height) and moves the
+  track sideways only: position and velocity, not its height or size. The track is then not
+  coasting, so it is not dropped after `coast_time` while only its top is seen. The velocity
+  changes by `max_accel` (4 m/s²) × dt at most per scan.
 - **Out of view:** a moving track is kept for `coast_time` (2 s) after it was last seen, at
   the position its velocity predicts, and for `hidden_coast_time` (8 s) while that position
   is in the blind zone below the lidar's view (`fov_down`, 15°): a person close under the

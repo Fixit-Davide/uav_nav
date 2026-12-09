@@ -166,7 +166,7 @@ perception:
       hidden_coast_time: 8.0          # [s] or this long while that is below the lidar's view:
       fov_down: 0.2618                # [rad] (15 deg, the x500_lidar_3d lidar) a person close
                                       # under the drone
-      partial_view_fraction: 0.5      # a view of less of its height (its top) does not move it
+      partial_view_fraction: 0.5      # a view of less of its height (its top) moves it sideways only
       max_accel: 4.0                  # [m/s^2] the velocity estimate changes this fast at most
       trail_time: 2.0                 # [s] where it was, cleared from the map
       # An object flying, with the space under it seen empty on floating_confirm scans in a

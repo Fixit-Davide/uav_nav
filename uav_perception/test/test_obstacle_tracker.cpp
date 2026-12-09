@@ -274,27 +274,53 @@ double walkUntilMoving(
 
 }  // namespace
 
-TEST(ObstacleTracker, PartialViewsDoNotMoveTheEstimate)
+TEST(ObstacleTracker, PartialViewsMoveTheTrackSidewaysOnly)
 {
   const Eigen::Vector3d eye(0.0, 0.0, 2.0);
   const auto map = emptyFieldMap(eye);
   ObstacleTracker tracker;
-  double t = walkUntilMoving(tracker, map, eye, 6.0, 1.0);
+  double t = walkUntilMoving(tracker, map, eye, 6.0, 1.0);  // ends near (6, -1), going +y
   ASSERT_EQ(tracker.moving().size(), 1u);
-  const Eigen::Vector3d v0 = tracker.moving()[0].velocity;
-  // Now only its top 0.4 m is in view, and those points sit off its centre.
-  for (int k = 0; k < 10; ++k, t += 0.1) {
+  const Eigen::Vector3d size0 = tracker.moving()[0].size;
+  const double z0 = tracker.moving()[0].centre.z();
+  // Now only its top 0.3 m is in view, for 3 s (longer than coast_time). Half way it turns
+  // and walks towards the sensor (-x): the track follows it, as it would not coasting.
+  Eigen::Vector2d at(6.0, -4.0 + t);
+  for (int k = 0; k < 30; ++k, t += 0.1) {
+    at += k < 15 ? Eigen::Vector2d(0.0, 0.1) : Eigen::Vector2d(-0.1, 0.0);
     std::vector<Eigen::Vector3d> pts;
-    visibleFaces({6.0, -4.0 + t, 0.95}, {0.5, 0.5, 1.7}, eye, pts);
+    visibleFaces({at.x(), at.y(), 0.95}, {0.5, 0.5, 1.7}, eye, pts);
     std::vector<Eigen::Vector3d> top;
     for (const auto & p : pts) {
-      if (p.z() > 1.4) {top.push_back(p + Eigen::Vector3d(0.6, 0.0, 0.0));}
+      if (p.z() > 1.5) {top.push_back(p);}
     }
     tracker.update(t, top, eye, map);
   }
   ASSERT_EQ(tracker.moving().size(), 1u);
-  EXPECT_LT((tracker.moving()[0].velocity - v0).norm(), 1e-9);
-  EXPECT_EQ(tracker.moving()[0].partial_views, 10);
+  const auto tr = tracker.moving()[0];
+  EXPECT_EQ(tr.partial_views, 30);
+  EXPECT_LT((tr.predicted(t - 0.1).head<2>() - at).norm(), 0.35);
+  EXPECT_LT(tr.velocity.x(), -0.5);  // it turned
+  // Its height and size are what the full views showed.
+  EXPECT_NEAR(tr.centre.z(), z0, 0.05);
+  EXPECT_LT((tr.size - size0).norm(), 1e-9);
+}
+
+TEST(ObstacleTracker, SomethingSmallAboveATrackIsNotAPartialViewOfIt)
+{
+  const Eigen::Vector3d eye(0.0, 0.0, 3.0);
+  const auto map = emptyFieldMap(eye);
+  ObstacleTracker tracker;
+  double t = walkUntilMoving(tracker, map, eye, 6.0, 1.0);
+  ASSERT_EQ(tracker.moving().size(), 1u);
+  const uint32_t id = tracker.moving()[0].id;
+  // A small object 0.8 m over the walker's head, right above it: not the walker's top.
+  std::vector<Eigen::Vector3d> pts;
+  visibleFaces({6.0, -4.0 + t, 2.75}, {0.3, 0.3, 0.3}, eye, pts);
+  tracker.update(t, pts, eye, map);
+  ASSERT_EQ(tracker.moving().size(), 1u);
+  EXPECT_EQ(tracker.moving()[0].id, id);
+  EXPECT_EQ(tracker.moving()[0].partial_views, 0);
 }
 
 TEST(ObstacleTracker, PeopleHiddenBelowTheViewAreKeptLonger)
