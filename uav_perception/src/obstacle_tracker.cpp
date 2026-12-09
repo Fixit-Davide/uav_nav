@@ -229,15 +229,37 @@ std::vector<uint8_t> ObstacleTracker::update(
   // ---- match clusters to tracks: closest predicted position first ----
   struct Pair {double d; size_t track, cluster;};
   std::vector<Pair> pairs;
+  // Beyond the gate only a cluster clear of the lagged map's structure is taken (a post or a
+  // wall end of about the same size is not a person who turned). -1: not computed yet.
+  std::vector<int8_t> clear_of_structure(clusters_.size(), -1);
+  auto clearOfStructure = [&](size_t c) {
+    if (clear_of_structure[c] < 0) {
+      clear_of_structure[c] = lagged && touchesStructure(clusters_[c], lagged.get()) ? 0 : 1;
+    }
+    return clear_of_structure[c] == 1;
+  };
   for (size_t k = 0; k < tracks_.size(); ++k) {
     const Track & tr = tracks_[k];
-    const Eigen::Vector3d predicted = tr.position + tr.velocity * (t - tr.last_time);
+    const double unseen = t - tr.last_time;
+    const Eigen::Vector3d predicted = tr.position + tr.velocity * unseen;
+    // The longer a moving track goes unseen, the less sure its prediction (coast_gate_growth).
+    const double wide_gate = tr.moving ? std::min(
+      std::max(options_.gate, options_.max_gate),
+      options_.gate + options_.coast_gate_growth * tr.velocity.head<2>().norm() * unseen) :
+      options_.gate;
+    const double max_width = tr.size.head<2>().maxCoeff() + 0.5;
     for (size_t c = 0; c < clusters_.size(); ++c) {
-      if (!clusters_[c].trackable) {continue;}
+      const Cluster & cl = clusters_[c];
+      if (!cl.trackable) {continue;}
       // A partial view's centre is not at the box's height: compare horizontally.
-      const Eigen::Vector3d r = boxCentre(clusters_[c], tr.size, sensor) - predicted;
-      const double d = partialView(clusters_[c], tr) ? r.head<2>().norm() : r.norm();
-      if (d <= options_.gate) {pairs.push_back({d, k, c});}
+      const Eigen::Vector3d r = boxCentre(cl, tr.size, sensor) - predicted;
+      const double d = partialView(cl, tr) ? r.head<2>().norm() : r.norm();
+      if (d <= options_.gate ||
+        (d <= wide_gate && (cl.max - cl.min).head<2>().maxCoeff() <= max_width &&
+        clearOfStructure(c)))
+      {
+        pairs.push_back({d, k, c});
+      }
     }
   }
   std::sort(pairs.begin(), pairs.end(), [](const Pair & a, const Pair & b) {return a.d < b.d;});

@@ -54,6 +54,11 @@ wraps it.
   track sideways only: position and velocity, not its height or size. The track is then not
   coasting, so it is not dropped after `coast_time` while only its top is seen. The velocity
   changes by `max_accel` (4 m/s²) × dt at most per scan.
+- **Found again:** the gate of a moving track grows by `coast_gate_growth` (0.5) × its speed
+  × the time since it was last updated, up to `max_gate` (2 m), for a cluster no wider than
+  its box + 0.5 m that touches nothing in the lagged map (not a post or a wall end). A
+  person who turned or stopped while unseen keeps their track, instead of starting a new one
+  that must be confirmed moving all over again.
 - **Out of view:** a moving track is kept for `coast_time` (2 s) after it was last seen, at
   the position its velocity predicts, and for `hidden_coast_time` (8 s) while that position
   is in the blind zone below the lidar's view (`fov_down`, 15°): a person close under the

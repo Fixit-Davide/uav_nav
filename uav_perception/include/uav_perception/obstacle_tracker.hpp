@@ -5,7 +5,7 @@
 // structures) are static by construction and never tracked, nor are clusters narrower than
 // min_size_xy: single lidar columns, the strips a wall falls apart into at grazing angles.
 // The others are matched to the tracks of the previous scans (nearest predicted position
-// within the gate) and each track follows its cluster with an alpha-beta filter on the centre
+// within the gate, which grows for a moving track the longer it goes unseen) and each track follows its cluster with an alpha-beta filter on the centre
 // of its box. A lidar sees only
 // the faces turned towards it, and which faces those are changes as object and drone move:
 // the box is kept at the largest size seen over trail_time, and placed against the face
@@ -71,6 +71,13 @@ struct TrackerOptions
   double min_size_xy{0.15};
   double max_size_z{3.0};           // [m]
   double gate{1.0};                 // [m] match radius around the predicted position
+  // For a moving track, the gate grows by this * its speed * the time since it was last
+  // updated, up to max_gate, for clusters no wider than its box + 0.5 m and clear of the
+  // lagged map's structure (structure_margin; not a post of the same size): an object that
+  // turned or stopped while unseen is found again instead of starting a new track that must
+  // be confirmed all over. 0: off.
+  double coast_gate_growth{0.0};
+  double max_gate{2.0};             // [m]
   double max_speed{6.0};            // [m/s] faster estimates are clamped
   double max_accel{4.0};            // [m/s^2] the velocity changes by this * dt at most
   double alpha{0.6};                // filter gain on the position

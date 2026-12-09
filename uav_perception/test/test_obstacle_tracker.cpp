@@ -323,6 +323,85 @@ TEST(ObstacleTracker, SomethingSmallAboveATrackIsNotAPartialViewOfIt)
   EXPECT_EQ(tracker.moving()[0].partial_views, 0);
 }
 
+// A walker confirmed moving goes out of view for 1 s and comes back having turned round:
+// 1.4 m from where its track predicts it, past the 1 m gate. Returns that view.
+std::vector<Eigen::Vector3d> walkHideAndTurn(
+  ObstacleTracker & tracker, const std::shared_ptr<const uav_nav_core::OccupancySnapshot> & map,
+  const Eigen::Vector3d & eye, const Eigen::Vector3d & size, double * t)
+{
+  *t = walkUntilMoving(tracker, map, eye, 6.0, 1.0);  // last seen at y = -1.1 going +y
+  for (int k = 0; k < 10; ++k, *t += 0.1) {tracker.update(*t, {}, eye, map);}
+  std::vector<Eigen::Vector3d> pts;
+  visibleFaces({6.0, -1.4, 0.95}, size, eye, pts);  // predicted near y = 0
+  return pts;
+}
+
+TEST(ObstacleTracker, AMovingTrackUnseenForAWhileIsFoundAgainPastTheGate)
+{
+  const Eigen::Vector3d eye(0.0, 0.0, 2.0);
+  const auto map = emptyFieldMap(eye);
+  TrackerOptions o;
+  o.coast_gate_growth = 0.5;  // 1 + 0.5 * 1 m/s * 1.1 s: 1.55 m
+  ObstacleTracker tracker(o);
+  double t = 0.0;
+  const auto pts = walkHideAndTurn(tracker, map, eye, {0.5, 0.5, 1.7}, &t);
+  ASSERT_EQ(tracker.moving().size(), 1u);
+  const uint32_t id = tracker.moving()[0].id;
+  tracker.update(t, pts, eye, map);
+  ASSERT_EQ(tracker.tracks().size(), 1u);  // no new track
+  EXPECT_EQ(tracker.tracks()[0].id, id);
+  EXPECT_TRUE(tracker.tracks()[0].moving);
+  EXPECT_DOUBLE_EQ(tracker.tracks()[0].last_time, t);
+  // Without the growth it is a new track, which has to be confirmed again.
+  ObstacleTracker fixed_gate;
+  const auto pts2 = walkHideAndTurn(fixed_gate, map, eye, {0.5, 0.5, 1.7}, &t);
+  fixed_gate.update(t, pts2, eye, map);
+  EXPECT_EQ(fixed_gate.tracks().size(), 2u);
+}
+
+TEST(ObstacleTracker, PastTheGateAMovingTrackDoesNotTakeAWallOrAPost)
+{
+  const Eigen::Vector3d eye(0.0, 0.0, 2.0);
+  TrackerOptions o;
+  o.coast_gate_growth = 0.5;
+  // Something much wider than the walker, where it turned.
+  {
+    const auto map = emptyFieldMap(eye);
+    ObstacleTracker tracker(o);
+    double t = 0.0;
+    const auto wide = walkHideAndTurn(tracker, map, eye, {0.3, 2.0, 1.7}, &t);
+    tracker.update(t, wide, eye, map);
+    EXPECT_EQ(tracker.tracks().size(), 2u);
+  }
+  // A post of the walker's size beside its path, 1.1 m from where the track predicts it:
+  // taken if it were not in the map, not when the map has it.
+  const Eigen::Vector3d post_at(7.0, -0.5, 0.95);
+  for (const bool mapped : {false, true}) {
+    uav_nav_core::MapOptions mo;
+    mo.min_z = -10.0;
+    uav_nav_core::OccupancyMap m(mo);
+    std::vector<Eigen::Vector3d> scan;
+    for (int i = 0; i < 1500; ++i) {
+      const double az = 2.0 * M_PI * i / 1500.0;
+      for (double el = -0.6; el <= 0.1; el += 0.025) {
+        scan.push_back(eye + 25.0 * Eigen::Vector3d(
+          std::cos(az) * std::cos(el), std::sin(az) * std::cos(el), std::sin(el)));
+      }
+    }
+    std::vector<Eigen::Vector3d> post;
+    visibleFaces(post_at, {0.5, 0.5, 1.7}, eye, post);
+    if (mapped) {scan.insert(scan.end(), post.begin(), post.end());}
+    m.insert(scan, eye);
+    const auto map = m.snapshot();
+    ObstacleTracker tracker(o);
+    double t = 0.0;
+    walkHideAndTurn(tracker, map, eye, {0.5, 0.5, 1.7}, &t);
+    ASSERT_EQ(tracker.moving().size(), 1u);
+    tracker.update(t, post, eye, map);
+    EXPECT_EQ(tracker.tracks().size(), mapped ? 2u : 1u) << (mapped ? "mapped" : "not mapped");
+  }
+}
+
 TEST(ObstacleTracker, PeopleHiddenBelowTheViewAreKeptLonger)
 {
   // Sensor 3 m up: a 1.7 m tall box closer than ~4.6 m horizontally is below its 15 deg view.
