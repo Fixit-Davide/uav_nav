@@ -155,6 +155,11 @@ perception:
       min_size_xy: 0.15               # [m] nor narrower ones (single lidar columns of a wall)
       max_size_z: 3.0
       gate: 1.0                       # [m] match radius around the predicted position
+      # A moving track's gate grows by this * its speed * time unseen, up to max_gate (for
+      # clusters about its size): one that turned while unseen is found again, not started
+      # anew and confirmed all over (sim/bench debug runs). 0: off.
+      coast_gate_growth: 0.5
+      max_gate: 2.0                   # [m]
       confirm_hits: 4                 # scans before a track can be called moving
       min_speed: 0.3                  # [m/s]
       min_displacement: 0.5           # [m] from where it was first seen
@@ -166,7 +171,7 @@ perception:
       hidden_coast_time: 8.0          # [s] or this long while that is below the lidar's view:
       fov_down: 0.2618                # [rad] (15 deg, the x500_lidar_3d lidar) a person close
                                       # under the drone
-      partial_view_fraction: 0.5      # a view of less of its height (its top) does not move it
+      partial_view_fraction: 0.5      # a view of less of its height (its top) moves it sideways only
       max_accel: 4.0                  # [m/s^2] the velocity estimate changes this fast at most
       trail_time: 2.0                 # [s] where it was, cleared from the map
       # An object flying, with the space under it seen empty on floating_confirm scans in a

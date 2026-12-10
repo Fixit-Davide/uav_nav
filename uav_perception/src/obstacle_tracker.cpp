@@ -192,6 +192,17 @@ int ObstacleTracker::emptyBelow(
   return 1;
 }
 
+bool ObstacleTracker::partialView(const Cluster & c, const Track & tr) const
+{
+  // Within its height: not a different object above or below it. The box's height stays as
+  // it was while only part of it is seen, so its last centre is good enough here.
+  constexpr double margin = 0.3;  // [m]
+  return tr.hits >= 2 &&
+    c.max.z() - c.min.z() < options_.partial_view_fraction * tr.size.z() &&
+    c.min.z() >= tr.centre.z() - 0.5 * tr.size.z() - margin &&
+    c.max.z() <= tr.centre.z() + 0.5 * tr.size.z() + margin;
+}
+
 bool ObstacleTracker::hiddenBelowView(
   const Track & tr, double t, const Eigen::Vector3d & sensor) const
 {
@@ -218,13 +229,37 @@ std::vector<uint8_t> ObstacleTracker::update(
   // ---- match clusters to tracks: closest predicted position first ----
   struct Pair {double d; size_t track, cluster;};
   std::vector<Pair> pairs;
+  // Beyond the gate only a cluster clear of the lagged map's structure is taken (a post or a
+  // wall end of about the same size is not a person who turned). -1: not computed yet.
+  std::vector<int8_t> clear_of_structure(clusters_.size(), -1);
+  auto clearOfStructure = [&](size_t c) {
+    if (clear_of_structure[c] < 0) {
+      clear_of_structure[c] = lagged && touchesStructure(clusters_[c], lagged.get()) ? 0 : 1;
+    }
+    return clear_of_structure[c] == 1;
+  };
   for (size_t k = 0; k < tracks_.size(); ++k) {
     const Track & tr = tracks_[k];
-    const Eigen::Vector3d predicted = tr.position + tr.velocity * (t - tr.last_time);
+    const double unseen = t - tr.last_time;
+    const Eigen::Vector3d predicted = tr.position + tr.velocity * unseen;
+    // The longer a moving track goes unseen, the less sure its prediction (coast_gate_growth).
+    const double wide_gate = tr.moving ? std::min(
+      std::max(options_.gate, options_.max_gate),
+      options_.gate + options_.coast_gate_growth * tr.velocity.head<2>().norm() * unseen) :
+      options_.gate;
+    const double max_width = tr.size.head<2>().maxCoeff() + 0.5;
     for (size_t c = 0; c < clusters_.size(); ++c) {
-      if (!clusters_[c].trackable) {continue;}
-      const double d = (boxCentre(clusters_[c], tr.size, sensor) - predicted).norm();
-      if (d <= options_.gate) {pairs.push_back({d, k, c});}
+      const Cluster & cl = clusters_[c];
+      if (!cl.trackable) {continue;}
+      // A partial view's centre is not at the box's height: compare horizontally.
+      const Eigen::Vector3d r = boxCentre(cl, tr.size, sensor) - predicted;
+      const double d = partialView(cl, tr) ? r.head<2>().norm() : r.norm();
+      if (d <= options_.gate ||
+        (d <= wide_gate && (cl.max - cl.min).head<2>().maxCoeff() <= max_width &&
+        clearOfStructure(c)))
+      {
+        pairs.push_back({d, k, c});
+      }
     }
   }
   std::sort(pairs.begin(), pairs.end(), [](const Pair & a, const Pair & b) {return a.d < b.d;});
@@ -258,10 +293,28 @@ std::vector<uint8_t> ObstacleTracker::update(
     }
     Track & tr = tracks_[static_cast<size_t>(track_of[c])];
     // Only part of its height in view (its top, above the lidar's lower edge as the drone
-    // comes close): the box would shift with the view. It stays matched (its points are still
-    // its points) but does not move the estimate; it coasts as when out of view.
-    if (tr.hits >= 2 && cl.max.z() - cl.min.z() < options_.partial_view_fraction * tr.size.z()) {
+    // comes close): it shows where the object is horizontally, not its height or size. The
+    // track follows it sideways and is not coasting; size, votes and the floating test wait
+    // for a full view (a top alone looks like an object with empty space under it).
+    if (partialView(cl, tr)) {
       ++tr.partial_views;
+      const double dt = t - tr.last_time;
+      if (dt > 1e-6) {
+        const Eigen::Vector2d mid = 0.5 * (cl.min + cl.max).head<2>();
+        const Eigen::Vector3d predicted = tr.position + tr.velocity * dt;
+        Eigen::Vector3d r = Eigen::Vector3d::Zero();
+        r.head<2>() = mid - predicted.head<2>();
+        tr.position = predicted + options_.alpha * r;
+        Eigen::Vector3d dv = (options_.beta / dt) * r;
+        const double dv_max = options_.max_accel * dt;
+        if (dv.norm() > dv_max) {dv *= dv_max / dv.norm();}
+        tr.velocity += dv;
+        const double v = tr.velocity.norm();
+        if (v > options_.max_speed) {tr.velocity *= options_.max_speed / v;}
+        tr.centre.head<2>() = tr.position.head<2>();
+        tr.centre.z() += tr.velocity.z() * dt;
+        tr.last_time = t;
+      }
       continue;
     }
     // Largest extent over trail_time: the size of the object, whatever is in view now.

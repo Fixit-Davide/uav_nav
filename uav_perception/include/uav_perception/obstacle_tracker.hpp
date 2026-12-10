@@ -5,7 +5,7 @@
 // structures) are static by construction and never tracked, nor are clusters narrower than
 // min_size_xy: single lidar columns, the strips a wall falls apart into at grazing angles.
 // The others are matched to the tracks of the previous scans (nearest predicted position
-// within the gate) and each track follows its cluster with an alpha-beta filter on the centre
+// within the gate, which grows for a moving track the longer it goes unseen) and each track follows its cluster with an alpha-beta filter on the centre
 // of its box. A lidar sees only
 // the faces turned towards it, and which faces those are changes as object and drone move:
 // the box is kept at the largest size seen over trail_time, and placed against the face
@@ -29,8 +29,10 @@
 // person who stops is still a person); a moving track out of view is kept for coast_time, at
 // the position its velocity predicts (Track::predicted), and for hidden_coast_time while that
 // position is in the blind zone below the lidar's view (a person close under the drone). A
-// view of only part of its height (the top of a person at the lower edge of the view) does
-// not move a track's estimate, and its velocity changes by max_accel * dt at most per scan.
+// view of only part of its height (the top of a person at the lower edge of the view, as the
+// drone comes close) is matched by its horizontal distance and moves the track sideways only:
+// the top of a person is over the rest of them, but not at the height of the box's centre.
+// Its velocity changes by max_accel * dt at most per scan.
 // Scans taken while the sensor turns or climbs fast (steady = false) do not count as votes.
 //
 // A track is floating (an object flying, Track::floating) once floating_confirm scans in a
@@ -69,6 +71,13 @@ struct TrackerOptions
   double min_size_xy{0.15};
   double max_size_z{3.0};           // [m]
   double gate{1.0};                 // [m] match radius around the predicted position
+  // For a moving track, the gate grows by this * its speed * the time since it was last
+  // updated, up to max_gate, for clusters no wider than its box + 0.5 m and clear of the
+  // lagged map's structure (structure_margin; not a post of the same size): an object that
+  // turned or stopped while unseen is found again instead of starting a new track that must
+  // be confirmed all over. 0: off.
+  double coast_gate_growth{0.0};
+  double max_gate{2.0};             // [m]
   double max_speed{6.0};            // [m/s] faster estimates are clamped
   double max_accel{4.0};            // [m/s^2] the velocity changes by this * dt at most
   double alpha{0.6};                // filter gain on the position
@@ -86,8 +95,9 @@ struct TrackerOptions
   // (box top under the lower edge of the vertical field of view, fov_down)
   double hidden_coast_time{8.0};
   double fov_down{0.2618};          // [rad] lower edge of the lidar's view below horizontal
-  // A cluster less tall than this fraction of the track's box is a partial view (the top of a
-  // person above the lower edge of the view): it does not move the estimate.
+  // A cluster less tall than this fraction of the track's box, and within its height, is a
+  // partial view (the top of a person above the lower edge of the view): it updates the
+  // track's horizontal position and velocity only, and keeps it from coasting.
   double partial_view_fraction{0.5};
   double trail_time{2.0};           // [s] covered by Track::trail
   double ground_z{0.0};             // [m] ground level in the map frame
@@ -114,7 +124,7 @@ struct Track
   double first_time{0.0}, last_time{0.0};
   int hits{0};
   int votes{0};  // passing scans minus failing ones (never below 0), see nextVotes
-  int partial_views{0};  // scans that saw only part of its height
+  int partial_views{0};  // scans that saw only part of its height (see partial_view_fraction)
   bool moving{false};
   double free_fraction{0.0};  // of the last cluster, see TrackerOptions::min_free_fraction
   bool near_structure{false};  // its box touched the map's occupied voxels (last scan)
@@ -205,6 +215,8 @@ private:
     const Cluster & c, const std::vector<Eigen::Vector3d> & points,
     const uav_nav_core::OccupancySnapshot * map) const;
   bool touchesStructure(const Cluster & c, const uav_nav_core::OccupancySnapshot * map) const;
+  // Cluster c shows only part of track tr's height, and lies within it (partial_view_fraction).
+  bool partialView(const Cluster & c, const Track & tr) const;
   // What this scan says about the space under cluster c: +1 seen empty, -1 something under
   // it (or too low to fly under), 0 cannot tell (below the lidar's view).
   int emptyBelow(
