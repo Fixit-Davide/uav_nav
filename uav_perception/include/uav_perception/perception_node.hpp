@@ -11,13 +11,13 @@
 //    have stopped or turned). Vertical speeds under vertical_deadband go out as 0 (a few
 //    lidar rows across an object make them up as the drone climbs past it).
 // Its "seen free" test uses the map server's map (map_source, as for the other servers).
-// topics.extra_clouds (the front depth camera's cloud) have a tracker of their own
-// (camera_tracking.*, on every stride-th pixel of each row and column): the camera sees what
-// is close in front and below the lidar's view (a person walking up under the drone), which
-// the lidar tracks only predict. Its moving objects go out with the lidar's, unless a lidar
-// track already covers them. Points of either sensor inside a moving object's box (of either
-// tracker, where it is predicted) are removed; the rest of the extra clouds go out on
-// topics.static_cloud too, in their own frame, so the map server maps both sensors.
+// The front depth camera (depth_camera.image, or a cloud in topics.extra_clouds) feeds the
+// same tracker as the lidar (camera_tracking.*, on every stride-th pixel of each row and
+// column, with the camera's view edge; its scans drop no track): the camera sees what is close
+// in front and below the lidar's view (a person walking up under the drone), which the lidar
+// tracks only predict, and an object both see is one track. Points of either sensor inside a
+// moving object's box (where it is predicted) are removed; the rest of the camera's cloud goes
+// out on topics.static_cloud too, in its own frame, so the map server maps both sensors.
 #ifndef UAV_PERCEPTION__PERCEPTION_NODE_HPP_
 #define UAV_PERCEPTION__PERCEPTION_NODE_HPP_
 
@@ -119,12 +119,12 @@ private:
   };
   // Steady (not turning or climbing fast, steady.*) since the sensor's last scan; updates pose.
   bool steadySince(SensorPose & pose, double t, const Eigen::Matrix3d & rot, const Eigen::Vector3d & origin) const;
-  // The camera tracker's moving objects (camera_tracking.*); null when off.
-  std::unique_ptr<ObstacleTracker> camera_tracker_;
+  // camera_tracking.*: the depth camera's points go into the same tracker as the lidar's
+  // (every stride-th pixel), with the camera's view edge, not dropping any track.
+  bool camera_tracking_{false};
+  ScanSource camera_source_;
   SensorPose lidar_pose_, camera_pose_;
   int camera_stride_{4};
-  double camera_duplicate_margin_{0.3};  // [m] a camera track this close to a lidar one is it
-  static constexpr uint32_t kCameraIdOffset = 1u << 20;
 
   rclcpp_lifecycle::LifecyclePublisher<sensor_msgs::msg::PointCloud2>::SharedPtr static_pub_;
   rclcpp_lifecycle::LifecyclePublisher<uav_nav_msgs::msg::DynamicObstacleArray>::SharedPtr obstacles_pub_;
@@ -155,7 +155,7 @@ private:
   size_t scans_{0}, diag_scans_{0}, removed_points_{0}, diag_points_{0}, unsteady_scans_{0};
   double diag_ms_{0.0};
   size_t extra_scans_{0}, diag_extra_scans_{0}, extra_removed_{0};
-  size_t camera_published_{0};  // camera-only moving-object messages
+  size_t camera_scans_{0};  // depth camera scans that went into the tracker
   double diag_extra_ms_{0.0};
   std::optional<rclcpp::Time> last_scan_time_;
 };

@@ -17,6 +17,26 @@ Eigen::AlignedBox3d Track::trailBox() const
   return b;
 }
 
+namespace
+{
+double wrapAngle(double a) {return std::atan2(std::sin(a), std::cos(a));}
+}  // namespace
+
+Eigen::Vector3d Track::predictedTurning(double t) const
+{
+  const double dt = std::max(0.0, t - last_time);
+  const double w = turn_rate;
+  if (std::abs(w) < 1e-3 || dt <= 0.0) {return predicted(t);}
+  // Along the arc: the horizontal velocity turned by w per second, speed and climb kept.
+  const double vx = velocity.x(), vy = velocity.y();
+  const double s = std::sin(w * dt), c = 1.0 - std::cos(w * dt);
+  Eigen::Vector3d p = centre;
+  p.x() += (vx * s - vy * c) / w;
+  p.y() += (vy * s + vx * c) / w;
+  p.z() += velocity.z() * dt;
+  return p;
+}
+
 PublishedObstacle publishedObstacle(
   const Track & tr, double t, double coast_growth, double vertical_deadband)
 {
@@ -27,6 +47,11 @@ PublishedObstacle publishedObstacle(
   Eigen::AlignedBox3d box = tr.box();
   const Eigen::Vector3d c = tr.centre + o.velocity * unseen;
   box.extend(Eigen::AlignedBox3d(c - 0.5 * tr.size, c + 0.5 * tr.size));
+  if (std::abs(tr.turn_rate) > 1e-3 && unseen > 0.0) {
+    Eigen::Vector3d ct = tr.predictedTurning(t);
+    ct.z() = c.z();  // the vertical as for the straight prediction (dead band)
+    box.extend(Eigen::AlignedBox3d(ct - 0.5 * tr.size, ct + 0.5 * tr.size));
+  }
   const double unsure = coast_growth * tr.velocity.head<2>().norm() * unseen;
   box.min().head<2>().array() -= unsure;
   box.max().head<2>().array() += unsure;
@@ -151,7 +176,7 @@ double ObstacleTracker::viewLow(
 {
   const Eigen::Vector2d d = ((0.5 * (lo + hi) - sensor).head<2>().cwiseAbs() -
     0.5 * (hi - lo).head<2>()).cwiseMax(Eigen::Vector2d::Zero());
-  return sensor.z() - d.norm() * std::tan(options_.fov_down);
+  return sensor.z() - d.norm() * std::tan(view_fov_down_);
 }
 
 bool ObstacleTracker::cutByView(const Cluster & c, const Eigen::Vector3d & sensor) const
@@ -215,6 +240,25 @@ int ObstacleTracker::emptyBelow(
   return 1;
 }
 
+void ObstacleTracker::updateTurnRate(Track & tr, double dt) const
+{
+  // Heading change per second, low-pass filtered over turn_filter_time, while it is fast
+  // enough to have a heading; over a gap of half a second or more (unseen) it starts again.
+  if (!(options_.turn_rate_limit > 0.0) || tr.velocity.head<2>().norm() < options_.turn_min_speed) {
+    tr.heading.reset();
+    return;
+  }
+  const double h = std::atan2(tr.velocity.y(), tr.velocity.x());
+  if (tr.heading && dt > 1e-6 && dt < 0.5) {
+    const double measured = wrapAngle(h - *tr.heading) / dt;
+    const double k = std::min(1.0, dt / std::max(options_.turn_filter_time, 1e-3));
+    tr.turn_rate = std::clamp(
+      tr.turn_rate + k * (measured - tr.turn_rate), -options_.turn_rate_limit,
+      options_.turn_rate_limit);
+  }
+  tr.heading = h;
+}
+
 bool ObstacleTracker::partialView(
   const Cluster & c, const Track & tr, const Eigen::Vector3d & sensor) const
 {
@@ -245,6 +289,17 @@ std::vector<uint8_t> ObstacleTracker::update(
   double t, const std::vector<Eigen::Vector3d> & points, const Eigen::Vector3d & sensor,
   const std::shared_ptr<const uav_nav_core::OccupancySnapshot> & map, bool steady)
 {
+  ScanSource source;
+  source.fov_down = options_.fov_down;
+  return update(t, points, sensor, map, steady, source);
+}
+
+std::vector<uint8_t> ObstacleTracker::update(
+  double t, const std::vector<Eigen::Vector3d> & points, const Eigen::Vector3d & sensor,
+  const std::shared_ptr<const uav_nav_core::OccupancySnapshot> & map, bool steady,
+  const ScanSource & source)
+{
+  view_fov_down_ = source.fov_down;
   cluster(points);
   std::vector<uint8_t> dynamic(points.size(), 0);
   // The maps of the last map_lag seconds and the newest one older than that.
@@ -269,6 +324,9 @@ std::vector<uint8_t> ObstacleTracker::update(
     const Track & tr = tracks_[k];
     const double unseen = t - tr.last_time;
     const Eigen::Vector3d predicted = tr.position + tr.velocity * unseen;
+    // Where its turn rate takes it (out of view a while): the nearer of the two counts.
+    const Eigen::Vector3d turned = predicted + (tr.predictedTurning(t) - tr.predicted(t));
+    const bool turning = std::abs(tr.turn_rate) > 1e-3 && unseen > 1e-6;
     // The longer a moving track goes unseen, the less sure its prediction (coast_gate_growth).
     const double wide_gate = tr.moving ? std::min(
       std::max(options_.gate, options_.max_gate),
@@ -279,9 +337,13 @@ std::vector<uint8_t> ObstacleTracker::update(
       const Cluster & cl = clusters_[c];
       if (!cl.trackable) {continue;}
       // A partial view's centre is not at the box's height: compare horizontally.
-      const Eigen::Vector3d r = boxCentre(seenBox(cl, sensor, tr.floating), tr.size, sensor) -
-        predicted;
-      const double d = partialView(cl, tr, sensor) ? r.head<2>().norm() : r.norm();
+      const Eigen::Vector3d seen = boxCentre(seenBox(cl, sensor, tr.floating), tr.size, sensor);
+      const bool partial = partialView(cl, tr, sensor);
+      auto dist = [&](const Eigen::Vector3d & to) {
+          const Eigen::Vector3d r = seen - to;
+          return partial ? r.head<2>().norm() : r.norm();
+        };
+      const double d = turning ? std::min(dist(predicted), dist(turned)) : dist(predicted);
       if (d <= options_.gate ||
         (d <= wide_gate && (cl.max - cl.min).head<2>().maxCoeff() <= max_width &&
         clearOfStructure(c)))
@@ -321,6 +383,9 @@ std::vector<uint8_t> ObstacleTracker::update(
       continue;
     }
     Track & tr = tracks_[static_cast<size_t>(track_of[c])];
+    // A scan older than the track's last update (another sensor's, delivered late): its points
+    // are the track's, but it does not move the track back in time.
+    if (t < tr.last_time - 1e-6) {continue;}
     // Only part of its height in view (its top, above the lidar's lower edge as the drone
     // comes close): it shows where the object is horizontally, not its height or size. The
     // track follows it sideways and is not coasting; size, votes and the floating test wait
@@ -340,6 +405,7 @@ std::vector<uint8_t> ObstacleTracker::update(
         tr.velocity += dv;
         const double v = tr.velocity.norm();
         if (v > options_.max_speed) {tr.velocity *= options_.max_speed / v;}
+        updateTurnRate(tr, dt);
         tr.centre.head<2>() = tr.position.head<2>();
         tr.centre.z() += tr.velocity.z() * dt;
         tr.last_time = t;
@@ -371,6 +437,7 @@ std::vector<uint8_t> ObstacleTracker::update(
       tr.velocity += dv;
       const double v = tr.velocity.norm();
       if (v > options_.max_speed) {tr.velocity *= options_.max_speed / v;}
+      updateTurnRate(tr, dt);
       tr.last_time = t;
     }
     ++tr.hits;
@@ -421,6 +488,9 @@ std::vector<uint8_t> ObstacleTracker::update(
     if (tr.last_time == t) {tr.trail.emplace_back(t, tr.box());}
     while (!tr.trail.empty() && t - tr.trail.front().first > options_.trail_time) {tr.trail.pop_front();}
   }
+  // Only the primary (all-round) sensor's scans drop tracks: an object out of a forward
+  // camera's view may be right beside the drone.
+  if (!source.primary) {return dynamic;}
   tracks_.erase(
     std::remove_if(
       tracks_.begin(), tracks_.end(),
@@ -447,7 +517,12 @@ std::vector<uint8_t> ObstacleTracker::inMovingObjects(
     const Eigen::Vector3d half = 0.5 * tr.size + Eigen::Vector3d(
       margin + unsure, margin + unsure, std::max(margin, 0.0));
     const Eigen::Vector3d c = tr.predicted(t);
-    boxes.emplace_back(c - half, c + half);
+    Eigen::AlignedBox3d b(c - half, c + half);
+    if (std::abs(tr.turn_rate) > 1e-3) {
+      const Eigen::Vector3d ct = tr.predictedTurning(t);
+      b.extend(Eigen::AlignedBox3d(ct - half, ct + half));
+    }
+    boxes.push_back(b);
   }
   if (boxes.empty()) {return flags;}
   for (size_t i = 0; i < points.size(); ++i) {

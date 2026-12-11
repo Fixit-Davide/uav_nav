@@ -165,6 +165,12 @@ perception:
       # anew and confirmed all over (sim/bench debug runs). 0: off.
       coast_gate_growth: 0.5
       max_gate: 2.0                   # [m]
+      # Out of view, a moving track is looked for and published where its velocity predicts it
+      # and where its turn rate does: the heading change per second, filtered over
+      # turn_filter_time while faster than turn_min_speed, up to turn_rate_limit (0: off).
+      turn_rate_limit: 1.0            # [rad/s]
+      turn_filter_time: 1.0           # [s]
+      turn_min_speed: 0.4             # [m/s]
       confirm_hits: 4                 # scans before a track can be called moving
       min_speed: 0.3                  # [m/s]
       min_displacement: 0.5           # [m] from where it was first seen
@@ -198,14 +204,14 @@ perception:
     steady:
       max_turn_rate: 0.6              # [rad/s]
       max_vertical_speed: 0.8         # [m/s]
-    # A tracker of its own on the depth camera's cloud (topics.extra_clouds): what is close in
-    # front and below the lidar's view (a person walking up under the drone). Same tracker.*
-    # options; its moving objects go out with the lidar's unless a lidar track covers them.
+    # The depth camera's points go into the lidar's tracker too: what is close in front and
+    # below the lidar's view (a person walking up under the drone). An object both sensors see
+    # is one track; the camera's scans start and update tracks but drop none (it looks forward
+    # only: an object beside the drone is not gone because the camera does not see it).
     camera_tracking:
       enabled: true
       stride: 4                       # every 4th pixel of every 4th row of the image (~4800)
       fov_down: 0.567                 # [rad] lower edge of the camera's view (65 deg vertical)
-      duplicate_margin: 0.3           # [m] a camera box this close to a lidar box is the same
 
 # Two levels: a global route over the whole planning volume, then the local planner plans the
 # flyable path along its first local.horizon metres, inside a window around that part of it.
