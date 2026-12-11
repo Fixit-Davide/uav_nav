@@ -9,7 +9,7 @@ velocity), left out of the map, and planned around.*
 
 | | |
 |-|-|
-| In | `/lidar/points`, `/depth_camera/points` (`topics.extra_clouds`), tf, `voxel_map` |
+| In | `/lidar/points`, `/depth_camera/image` + `/depth_camera/camera_info` (`depth_camera.*`, or a ready cloud in `topics.extra_clouds`), tf, `voxel_map` |
 | Out | `/static_points` (the scans without moving objects, for the map server), `dynamic_obstacles` (`uav_nav_msgs/DynamicObstacleArray`), `~/markers` |
 | Parameters | `perception:` in [`nav.yaml`](../uav_nav_bringup/config/nav.yaml); `perception:=false` at launch maps the raw scans instead |
 
@@ -87,9 +87,17 @@ wraps it.
   (0.6 rad/s) or climbs faster than `steady.max_vertical_speed` (0.8 m/s) neither adds to nor
   takes away a track's votes. Those are the moments the pose, and so where the scan lands in
   the map, is least certain, and when a wall's pieces seemed to slide.
-- **Depth camera** (`topics.extra_clouds`, `camera_tracking.*`): a second tracker, with
-  the same `tracker.*` options, runs on every `camera_tracking.stride`-th pixel (4: about
-  4800 of the 320×240 points, near the lidar's count) of the front camera's cloud, with the
+- **Depth image in:** the node makes the depth camera's cloud itself from the image
+  (`depth_camera.image`, `.info`, set by the launch file): every `depth_camera.stride`-th
+  pixel of every stride-th row (2: 19,200 of 320×240), projected with the camera_info's
+  intrinsics, pixels without depth as NaN (as `depth_image_proc` does). It replaces
+  `depth_image_proc` in a container of its own, which sent the whole 76,800-point cloud
+  (1.2 MB per frame, four times the image) to this node, which passed it all on to the map.
+  `bringup.launch.py depth_in_perception:=false` brings that back; a cloud in
+  `topics.extra_clouds` is taken as it is.
+- **Depth camera** (`camera_tracking.*`): a second tracker, with
+  the same `tracker.*` options, runs on every `camera_tracking.stride`-th pixel of the image
+  (4: about 4800 of the 320×240 points, near the lidar's count) of the front camera's cloud, with the
   camera's lower view edge (`camera_tracking.fov_down`, 0.567 rad) in place of the lidar's.
   The camera sees what is close in front and below the lidar's view, which the lidar tracks
   only predict. Its moving objects go out with the lidar's (ids from 2²⁰ up) unless a lidar

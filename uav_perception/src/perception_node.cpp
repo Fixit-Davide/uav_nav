@@ -1,4 +1,5 @@
 #include "uav_perception/perception_node.hpp"
+#include "uav_perception/depth_cloud.hpp"
 #include "uav_perception/static_cloud.hpp"
 
 #include <algorithm>
@@ -24,6 +25,12 @@ PerceptionNode::PerceptionNode(const rclcpp::NodeOptions & options)
   // More clouds (the front depth camera's): moving objects removed, the rest to static_cloud.
   declare_parameter<std::vector<std::string>>("topics.extra_clouds", std::vector<std::string>{});
   declare_parameter<double>("extra_clouds_margin", 0.2);  // [m] around moving objects' boxes
+  // The depth camera's image, made into a cloud here (instead of depth_image_proc in a
+  // container of its own and a cloud four times the image's size between them): every
+  // stride-th pixel of every stride-th row, then the same as an extra cloud. Empty: none.
+  declare_parameter<std::string>("depth_camera.image", "");
+  declare_parameter<std::string>("depth_camera.info", "");
+  declare_parameter<int>("depth_camera.stride", 2);
   declare_parameter<std::string>("topics.obstacles", "dynamic_obstacles");
   declare_parameter<std::string>("topics.map", "voxel_map");
   declare_parameter<std::string>("topics.map_updates", "voxel_map_updates");
@@ -89,6 +96,13 @@ PerceptionNode::CallbackReturn PerceptionNode::on_configure(const rclcpp_lifecyc
     if (!topic.empty()) {extra_cloud_topics_.push_back(topic);}
   }
   extra_margin_ = get_parameter("extra_clouds_margin").as_double();
+  depth_image_topic_ = get_parameter("depth_camera.image").as_string();
+  depth_info_topic_ = get_parameter("depth_camera.info").as_string();
+  depth_stride_ = static_cast<int>(std::max<int64_t>(1, get_parameter("depth_camera.stride").as_int()));
+  if (!depth_image_topic_.empty() && depth_info_topic_.empty()) {
+    RCLCPP_ERROR(get_logger(), "depth_camera.image needs depth_camera.info");
+    return CallbackReturn::FAILURE;
+  }
   obstacles_topic_ = get_parameter("topics.obstacles").as_string();
   map_topic_ = get_parameter("topics.map").as_string();
   map_updates_topic_ = get_parameter("topics.map_updates").as_string();
@@ -144,7 +158,9 @@ PerceptionNode::CallbackReturn PerceptionNode::on_configure(const rclcpp_lifecyc
   }
   tracker_ = std::make_unique<ObstacleTracker>(o);
   camera_tracker_.reset();
-  if (get_parameter("camera_tracking.enabled").as_bool() && !extra_cloud_topics_.empty()) {
+  if (get_parameter("camera_tracking.enabled").as_bool() &&
+    (!extra_cloud_topics_.empty() || !depth_image_topic_.empty()))
+  {
     TrackerOptions co = o;
     co.fov_down = get_parameter("camera_tracking.fov_down").as_double();
     camera_tracker_ = std::make_unique<ObstacleTracker>(co);
@@ -166,6 +182,11 @@ PerceptionNode::CallbackReturn PerceptionNode::on_configure(const rclcpp_lifecyc
   diagnostics_->add("perception", this, &PerceptionNode::diagnose);
   std::string extra;
   for (const auto & topic : extra_cloud_topics_) {extra += ", " + topic;}
+  if (!depth_image_topic_.empty()) {
+    extra += ", " + depth_image_topic_ + " (depth image, every " + std::to_string(depth_stride_) +
+      (depth_stride_ == 1 ? "st" : depth_stride_ == 2 ? "nd" : depth_stride_ == 3 ? "rd" : "th") +
+      " pixel)";
+  }
   RCLCPP_INFO(
     get_logger(), "Configured: %s -> %s (static) + %s (moving objects), map from %s%s%s",
     cloud_topic_.c_str(), static_topic_.c_str(), obstacles_topic_.c_str(), map_source_.c_str(),
@@ -204,6 +225,20 @@ PerceptionNode::CallbackReturn PerceptionNode::on_activate(const rclcpp_lifecycl
     in.filter->registerCallback(&PerceptionNode::extraCloudCallback, this);
     extra_clouds_.push_back(std::move(in));
   }
+  if (!depth_image_topic_.empty()) {
+    info_sub_ = create_subscription<sensor_msgs::msg::CameraInfo>(
+      depth_info_topic_, rclcpp::SensorDataQoS(),
+      [this](sensor_msgs::msg::CameraInfo::ConstSharedPtr msg) {
+        std::lock_guard<std::mutex> lock(info_mutex_);
+        depth_info_ = std::move(msg);
+      });
+    image_sub_ = std::make_unique<message_filters::Subscriber<sensor_msgs::msg::Image>>();
+    image_sub_->subscribe(this, depth_image_topic_, rclcpp::SensorDataQoS());
+    image_filter_ = std::make_shared<ImageFilter>(
+      *image_sub_, *tf_buffer_, map_frame_, 5, get_node_logging_interface(),
+      get_node_clock_interface(), 1s);
+    image_filter_->registerCallback(&PerceptionNode::depthImageCallback, this);
+  }
   return CallbackReturn::SUCCESS;
 }
 
@@ -212,6 +247,9 @@ PerceptionNode::CallbackReturn PerceptionNode::on_deactivate(const rclcpp_lifecy
   active_ = false;
   for (auto & in : extra_clouds_) {in.filter.reset();}
   extra_clouds_.clear();
+  image_filter_.reset();
+  image_sub_.reset();
+  info_sub_.reset();
   cloud_filter_.reset();
   cloud_sub_.reset();
   map_sub_.reset();
@@ -284,7 +322,40 @@ bool PerceptionNode::loadScan(
 void PerceptionNode::extraCloudCallback(const sensor_msgs::msg::PointCloud2::ConstSharedPtr & msg)
 {
   std::lock_guard<std::mutex> lock(scan_mutex_);
+  processExtraCloud(*msg, camera_stride_);
+}
+
+void PerceptionNode::depthImageCallback(const sensor_msgs::msg::Image::ConstSharedPtr & msg)
+{
+  sensor_msgs::msg::CameraInfo::ConstSharedPtr info;
+  {
+    std::lock_guard<std::mutex> lock(info_mutex_);
+    info = depth_info_;
+  }
+  if (!info) {
+    RCLCPP_INFO_THROTTLE(
+      get_logger(), *get_clock(), 5000, "Depth image: waiting for %s", depth_info_topic_.c_str());
+    return;
+  }
+  // Under scan_mutex_ to the end: depth_cloud_ is reused (the filter may call this from the
+  // executor's thread and tf's at once).
+  std::lock_guard<std::mutex> lock(scan_mutex_);
+  if (!active_) {return;}
+  std::string why;
+  if (!depthToCloud(*msg, *info, depth_stride_, max_range_, depth_cloud_, &why)) {
+    ++depth_refused_;
+    RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "Depth image refused: %s", why.c_str());
+    return;
+  }
+  ++depth_images_;
+  // camera_tracking.stride counts the image's pixels; this cloud has every depth stride-th.
+  processExtraCloud(depth_cloud_, std::max(1, camera_stride_ / depth_stride_));
+}
+
+void PerceptionNode::processExtraCloud(const sensor_msgs::msg::PointCloud2 & cloud, int tracker_stride)
+{
   if (!active_ || !tracker_) {return;}
+  const sensor_msgs::msg::PointCloud2 * msg = &cloud;
   const auto t0 = std::chrono::steady_clock::now();
   Eigen::Matrix3d rot;
   Eigen::Vector3d origin;
@@ -294,7 +365,7 @@ void PerceptionNode::extraCloudCallback(const sensor_msgs::msg::PointCloud2::Con
   if (camera_tracker_) {
     // Every stride-th pixel of every stride-th row (an organised cloud), or every stride^2-th
     // point: about the lidar's point count, enough for objects close in front.
-    const size_t stride = static_cast<size_t>(camera_stride_);
+    const size_t stride = static_cast<size_t>(tracker_stride);
     const size_t width = msg->height > 1 ? msg->width : 0;
     std::vector<Eigen::Vector3d> sparse;
     sparse.reserve(points_.size() / (stride * stride) + 1);
@@ -519,8 +590,11 @@ void PerceptionNode::diagnose(diagnostic_updater::DiagnosticStatusWrapper & stat
   stat.addf("processing [ms/scan]", "%.2f", diag_scans_ ? diag_ms_ / diag_scans_ : 0.0);
   stat.addf("unsteady scans (total, not voting)", "%zu", unsteady_scans_);
   stat.addf("last scan age [s]", "%.2f", age);
-  if (!extra_cloud_topics_.empty()) {
+  if (!extra_cloud_topics_.empty() || !depth_image_topic_.empty()) {
     stat.addf("extra cloud scans (total)", "%zu", extra_scans_);
+    if (!depth_image_topic_.empty()) {
+      stat.addf("depth images (total, refused)", "%zu, %zu", depth_images_, depth_refused_);
+    }
     stat.addf("extra cloud points removed (total)", "%zu", extra_removed_);
     stat.addf("extra cloud processing [ms/scan]", "%.2f",
       diag_extra_scans_ ? diag_extra_ms_ / diag_extra_scans_ : 0.0);

@@ -11,10 +11,12 @@ perception:=true (default) runs the perception node: the map server maps its sta
 (the lidar scan without the moving objects) instead of the raw scan, and the moving objects go
 to the planner, controller and behavior server. perception:=false maps the raw scan.
 
-depth_camera:=true (default) adds the front depth camera's cloud (mapping.launch.py makes it
-from the depth image): the perception removes the moving objects from it as well and passes it
-on in static_points, so the map server maps both sensors (with perception:=false, the map
-server takes it directly).
+depth_camera:=true (default) adds the front depth camera: the perception node makes a cloud of
+every depth_camera.stride-th pixel from the depth image itself (depth_in_perception:=true, the
+default; false: depth_image_proc in a container of its own, mapping.launch.py, sends the full
+cloud), removes the moving objects from it as well and passes it on in static_points, so the
+map server maps both sensors (with perception:=false, the map server takes depth_image_proc's
+cloud directly).
 """
 import os
 
@@ -23,7 +25,7 @@ from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument, IncludeLaunchDescription, OpaqueFunction
 from launch.conditions import IfCondition
 from launch.launch_description_sources import PythonLaunchDescriptionSource
-from launch.substitutions import LaunchConfiguration
+from launch.substitutions import LaunchConfiguration, PythonExpression
 from launch_ros.actions import ComposableNodeContainer, Node
 from launch_ros.descriptions import ComposableNode
 from launch_ros.parameter_descriptions import ParameterValue
@@ -55,9 +57,16 @@ def launch_servers(context, params, use_sim_time):
     server_params = [params, {'use_sim_time': use_sim_time}]
     depth_cloud = LaunchConfiguration('depth_cloud_topic').perform(context)
     depth = is_true(context, 'depth_camera')
+    # The perception node makes the depth cloud from the image itself (depth_in_perception):
+    # no depth_image_proc container, no full-size cloud between the two.
+    in_perception = depth and perception and is_true(context, 'depth_in_perception')
 
     def own_params(name):
-        # topics.extra_clouds is not in nav.yaml: a node's own section there would beat these.
+        # topics.extra_clouds and depth_camera.image/info are not in nav.yaml: a node's own
+        # section there would beat these.
+        if in_perception and name == 'perception':
+            return [{'depth_camera.image': LaunchConfiguration('depth_image').perform(context),
+                     'depth_camera.info': LaunchConfiguration('depth_camera_info').perform(context)}]
         if depth and name == 'perception':
             return [{'topics.extra_clouds': [depth_cloud]}]
         if depth and not perception and name == 'map_server':
@@ -145,6 +154,12 @@ def generate_launch_description():
         DeclareLaunchArgument('depth_camera', default_value='true',
                               description='Map and check the front depth camera cloud too'),
         DeclareLaunchArgument('depth_cloud_topic', default_value='/depth_camera/points'),
+        DeclareLaunchArgument('depth_image', default_value='/depth_camera/image',
+                              description='Depth image (32FC1 m or 16UC1 mm)'),
+        DeclareLaunchArgument('depth_camera_info', default_value='/depth_camera/camera_info'),
+        DeclareLaunchArgument('depth_in_perception', default_value='true',
+                              description='With perception, the perception node makes the depth '
+                              'cloud from the image (false: depth_image_proc in its own container)'),
         DeclareLaunchArgument('rviz', default_value='false',
                               description='Open RViz2 with the navigation view (config/nav.rviz)'),
         DeclareLaunchArgument('log_level', default_value='info'),
@@ -155,7 +170,15 @@ def generate_launch_description():
             launch_arguments={'use_sim_time': LaunchConfiguration('use_sim_time'),
                               'gz_bridge': LaunchConfiguration('gz_bridge'),
                               'depth_camera': LaunchConfiguration('depth_camera'),
-                              'depth_cloud_topic': LaunchConfiguration('depth_cloud_topic')}.items(),
+                              'depth_cloud_topic': LaunchConfiguration('depth_cloud_topic'),
+                              'depth_image': LaunchConfiguration('depth_image'),
+                              'depth_camera_info': LaunchConfiguration('depth_camera_info'),
+                              # depth_image_proc only where the perception does not do it
+                              'depth_cloud': PythonExpression([
+                                  "'false' if '", LaunchConfiguration('perception'),
+                                  "'.lower() in ('true', '1', 'yes') and '",
+                                  LaunchConfiguration('depth_in_perception'),
+                                  "'.lower() in ('true', '1', 'yes') else 'true'"])}.items(),
         ),
 
         OpaqueFunction(function=launch_servers, args=[params, use_sim_time]),
