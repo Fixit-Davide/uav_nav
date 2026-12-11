@@ -60,7 +60,7 @@ A\* route (blue), the local path (green, Informed-RRT\* then) and the track flow
   </tr>
   <tr>
     <td><b>Lidar and depth camera.</b> The front depth camera (cyan) covers the ground and
-      low objects in front, below the lidar's ±15° view (red rings).</td>
+      low objects in front (red rings: the lidar's rows).</td>
     <td><b>Planning.</b> In the obstacle course's pillar field, the A* route (cyan) and the
       local path (green, Informed-RRT* then) weave between the mapped pillars.</td>
   </tr>
@@ -174,8 +174,8 @@ argument are in the [bringup README](uav_nav_bringup/README.md#run).
   sliding door closing), the space under it now counts as unseen until the sensors see
   through it. The SITL door runs never reproduced the old duck-under, with or without it, so
   the fix is checked by unit tests only.
-- **Below the lidar:** to the sides and behind (the depth camera covers the front), a person
-  closer than about 2 m is below the lidar's ±15° view and is followed by prediction only.
+- **Above the lidar:** the simulated lidar (a Mid-360 upside down under the frame) sees 52°
+  down but only 7° up: what is above the drone was seen from farther back, if at all.
 - **Flying objects:** a moving object keeps its own height only once the lidar has seen the
   space under it empty on 3 scans in a row; until then its box reaches the ground.
 - **Measured in simulation:** every number in these READMEs comes from PX4 SITL; the depth

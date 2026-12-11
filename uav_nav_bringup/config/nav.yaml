@@ -490,7 +490,7 @@ behavior_server:
     climb:
       step: 0.1                       # [m]
       min_height: 0.3                 # [m] less room above than this: the climb fails
-      # Climb only through space the lidar has seen. The 16-channel lidar sees +-15 deg: the
+      # Climb only through space the lidar has seen. The lidar sees 7 deg up at most: the
       # column right above the vehicle was seen only from a few metres away, so the climb
       # stops where that view ended. false: through any free space (unseen counts as free).
       require_seen: true

@@ -66,8 +66,8 @@ probabilistic occupancy map built with [Bonxai](https://github.com/facontidavide
   unit test a wall 40 m away is forgotten and the map's memory shrinks; mapping there again
   works as on a fresh map. Set the radius to 0 to keep everything (also needed for a
   `map_file` larger than it).
-- **Two sensors:** the 16-channel lidar sees all around but only ±15° up and down: not the
-  ground, nor low objects, close in front. A depth camera at the front (87° × 65°, 0.3–10 m,
+- **Two sensors:** the lidar (Mid-360-like, under the frame) sees all around, 52° down to
+  7° up: the ground beyond about 1.5 m, and little above the drone. A depth camera at the front (87° × 65°, 0.3–10 m,
   pitched 20° down, RealSense D435-like) covers that space. `mapping.launch.py` turns its
   depth image into a cloud (`depth_image_proc`), and the map server maps it like the lidar
   scan, each with its own sensor origin from the tf (`topics.extra_clouds`). Its rays to the
