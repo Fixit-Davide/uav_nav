@@ -102,6 +102,8 @@ wraps it.
   intrinsics, pixels without depth as NaN (as `depth_image_proc` does). It replaces
   `depth_image_proc` in a container of its own, which sent the whole 76,800-point cloud
   (1.2 MB per frame, four times the image) to this node, which passed it all on to the map.
+  The cloud is also published on `depth_camera.cloud` (the launch file sets
+  `/depth_camera/points`, RViz's "Depth camera cloud") only while something subscribes.
   `bringup.launch.py depth_in_perception:=false` brings that back; a cloud in
   `topics.extra_clouds` is taken as it is.
 - **Depth camera** (`camera_tracking.*`): every `camera_tracking.stride`-th pixel of the

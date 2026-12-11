@@ -93,6 +93,7 @@ private:
   std::vector<std::string> extra_cloud_topics_;
   // depth_camera.*: the depth image and its camera_info (empty: none), every stride-th pixel.
   std::string depth_image_topic_, depth_info_topic_;
+  std::string depth_cloud_topic_;  // depth_camera.cloud: that cloud for RViz (empty: none)
   int depth_stride_{2};
   double extra_margin_{0.2};  // [m] around moving objects' boxes in the extra clouds
   bool markers_{true};
@@ -127,6 +128,7 @@ private:
   int camera_stride_{4};
 
   rclcpp_lifecycle::LifecyclePublisher<sensor_msgs::msg::PointCloud2>::SharedPtr static_pub_;
+  rclcpp_lifecycle::LifecyclePublisher<sensor_msgs::msg::PointCloud2>::SharedPtr depth_cloud_pub_;
   rclcpp_lifecycle::LifecyclePublisher<uav_nav_msgs::msg::DynamicObstacleArray>::SharedPtr obstacles_pub_;
   rclcpp_lifecycle::LifecyclePublisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_pub_;
   std::unique_ptr<uav_nav_core::MapSubscription> map_sub_;

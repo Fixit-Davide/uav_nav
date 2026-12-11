@@ -66,7 +66,9 @@ def launch_servers(context, params, use_sim_time):
         # section there would beat these.
         if in_perception and name == 'perception':
             return [{'depth_camera.image': LaunchConfiguration('depth_image').perform(context),
-                     'depth_camera.info': LaunchConfiguration('depth_camera_info').perform(context)}]
+                     'depth_camera.info': LaunchConfiguration('depth_camera_info').perform(context),
+                     # for RViz's depth camera display, published only while subscribed
+                     'depth_camera.cloud': depth_cloud}]
         if depth and name == 'perception':
             return [{'topics.extra_clouds': [depth_cloud]}]
         if depth and not perception and name == 'map_server':
