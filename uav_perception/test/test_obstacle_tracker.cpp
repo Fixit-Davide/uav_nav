@@ -749,3 +749,96 @@ TEST(ObstacleTracker, AnObjectFoundFlyingAfterAllDropsTheHeightsTakenDownToTheGr
   }
   EXPECT_TRUE(found);
 }
+
+TEST(ObstacleTracker, ACameraScanDropsNoTrack)
+{
+  // A walker confirmed moving goes out of every view. Camera scans (not primary) for longer
+  // than coast_time keep it; the next lidar scan drops it.
+  const Eigen::Vector3d eye(0.0, 0.0, 2.0);
+  const auto map = emptyFieldMap(eye);
+  ObstacleTracker tracker;
+  double t = walkUntilMoving(tracker, map, eye, 6.0, 1.0);
+  ASSERT_EQ(tracker.moving().size(), 1u);
+  uav_perception::ScanSource camera;
+  camera.fov_down = 0.567;
+  camera.primary = false;
+  for (int k = 0; k < 30; ++k, t += 0.1) {tracker.update(t, {}, eye, map, true, camera);}
+  EXPECT_EQ(tracker.moving().size(), 1u);
+  tracker.update(t, {}, eye, map);
+  EXPECT_TRUE(tracker.moving().empty());
+}
+
+TEST(ObstacleTracker, AnObjectSeenByTwoSensorsIsOneTrack)
+{
+  // A walker seen in turn by the lidar (at 2 m) and a camera (0.12 m ahead, lower): one track,
+  // found moving, updated by both.
+  const Eigen::Vector3d lidar(0.0, 0.0, 2.0), cam(0.12, 0.0, 1.75);
+  const auto map = emptyFieldMap(lidar);
+  ObstacleTracker tracker;
+  uav_perception::ScanSource camera;
+  camera.fov_down = 0.567;
+  camera.primary = false;
+  double t = 0.0;
+  for (int k = 0; k < 30; ++k, t += 0.05) {
+    std::vector<Eigen::Vector3d> pts;
+    const bool by_lidar = k % 2 == 0;
+    visibleFaces({5.0, -2.0 + t, 0.85}, {0.5, 0.5, 1.7}, by_lidar ? lidar : cam, pts);
+    if (by_lidar) {
+      tracker.update(t, pts, lidar, map);
+    } else {
+      tracker.update(t, pts, cam, map, true, camera);
+    }
+  }
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  EXPECT_TRUE(tracker.tracks()[0].moving);
+  EXPECT_EQ(tracker.tracks()[0].hits, 30);
+  EXPECT_NEAR(tracker.tracks()[0].velocity.y(), 1.0, 0.2);
+}
+
+TEST(ObstacleTracker, ALateScanDoesNotMoveATrackBack)
+{
+  const Eigen::Vector3d eye(0.0, 0.0, 2.0);
+  const auto map = emptyFieldMap(eye);
+  ObstacleTracker tracker;
+  const double t = walkUntilMoving(tracker, map, eye, 6.0, 1.0);
+  ASSERT_EQ(tracker.moving().size(), 1u);
+  const auto before = tracker.moving()[0];
+  // Another sensor's scan from 0.25 s before the last update, the walker where it was then.
+  uav_perception::ScanSource camera;
+  camera.primary = false;
+  std::vector<Eigen::Vector3d> pts;
+  visibleFaces({6.0, -4.0 + (t - 0.25), 0.95}, {0.5, 0.5, 1.7}, eye, pts);
+  const auto flags = tracker.update(t - 0.25, pts, eye, map, true, camera);
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  const auto & after = tracker.tracks()[0];
+  EXPECT_DOUBLE_EQ(after.last_time, before.last_time);
+  EXPECT_LT((after.position - before.position).norm(), 1e-12);
+  EXPECT_EQ(after.hits, before.hits);
+  // Its points are still the moving object's.
+  EXPECT_GT(std::count(flags.begin(), flags.end(), 1), 0);
+}
+
+TEST(ObstacleTracker, EachScanUsesItsOwnSensorsViewEdge)
+{
+  // A person 2.5 m from a sensor at 2 m, seen from 1.0 m up: the lidar's edge (15 deg) is at
+  // 1.33 m there, the camera's (32.5 deg) at 0.41 m. The same view with the bottom at 1.0 m is
+  // cut at the lidar's edge only.
+  const Eigen::Vector3d eye(0.0, 0.0, 2.0);
+  const auto map = emptyFieldMap(eye);
+  std::vector<Eigen::Vector3d> pts, top;
+  visibleFaces({2.75, 0.0, 0.9}, {0.5, 0.5, 1.8}, eye, pts);
+  for (const auto & p : pts) {
+    if (p.z() >= 1.3) {top.push_back(p);}
+  }
+  ObstacleTracker by_lidar;
+  by_lidar.update(0.0, top, eye, map);
+  ASSERT_EQ(by_lidar.tracks().size(), 1u);
+  EXPECT_NEAR(by_lidar.tracks()[0].size.z(), 1.8, 0.06);  // down to the ground
+  ObstacleTracker by_camera;
+  uav_perception::ScanSource camera;
+  camera.fov_down = 0.567;
+  camera.primary = false;
+  by_camera.update(0.0, top, eye, map, true, camera);
+  ASSERT_EQ(by_camera.tracks().size(), 1u);
+  EXPECT_LT(by_camera.tracks()[0].size.z(), 0.6);  // its bottom is in the camera's view
+}

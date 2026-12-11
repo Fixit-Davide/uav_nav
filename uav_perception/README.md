@@ -95,16 +95,21 @@ wraps it.
   (1.2 MB per frame, four times the image) to this node, which passed it all on to the map.
   `bringup.launch.py depth_in_perception:=false` brings that back; a cloud in
   `topics.extra_clouds` is taken as it is.
-- **Depth camera** (`camera_tracking.*`): a second tracker, with
-  the same `tracker.*` options, runs on every `camera_tracking.stride`-th pixel of the image
-  (4: about 4800 of the 320×240 points, near the lidar's count) of the front camera's cloud, with the
-  camera's lower view edge (`camera_tracking.fov_down`, 0.567 rad) in place of the lidar's.
-  The camera sees what is close in front and below the lidar's view, which the lidar tracks
-  only predict. Its moving objects go out with the lidar's (ids from 2²⁰ up) unless a lidar
-  track's box is within `camera_tracking.duplicate_margin` (0.3 m) of theirs. Points of
-  either sensor inside a moving object's box of either tracker (plus `extra_clouds_margin`,
-  0.2 m) are not mapped; the rest of the camera cloud goes to `/static_points` with the lidar
-  scans. RViz shows the camera's boxes under `camera_moving` / `camera_tracked`.
+- **Depth camera** (`camera_tracking.*`): every `camera_tracking.stride`-th pixel of the
+  image (4: about 4800 of the 320×240 points, near the lidar's count) goes into the same
+  tracker as the lidar's scans, with the camera's lower view edge
+  (`camera_tracking.fov_down`, 0.567 rad) for that scan in place of the lidar's
+  (`ScanSource`). The camera sees what is close in front and below the lidar's view, which
+  the lidar tracks only predict; an object both sensors see is one track, kept up to date by
+  either. The camera's scans start and update tracks but drop none: it looks forward only,
+  and an object beside the drone is not gone because the camera does not see it (the lidar's
+  scans drop lost tracks, `coast_time` / `hidden_coast_time`). A scan older than a track's last
+  update does not move it back. This replaced a second tracker of the camera's own: an object
+  both sensors saw had two tracks, each confirmed moving on its own (a person walking from
+  the camera's view into the lidar's had to be confirmed again), published twice unless their
+  boxes were within 0.3 m. Points of either sensor inside a moving object's box (plus
+  `extra_clouds_margin`, 0.2 m) are not mapped; the rest of the camera cloud goes to
+  `/static_points` with the lidar scans.
 
 ## Flying objects
 

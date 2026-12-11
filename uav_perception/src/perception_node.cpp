@@ -80,7 +80,7 @@ PerceptionNode::PerceptionNode(const rclcpp::NodeOptions & options)
   declare_parameter<int>("camera_tracking.stride", 4);
   declare_parameter<double>("camera_tracking.fov_down", 0.567);  // [rad] half the vertical FOV
   // [m] a camera track whose box is this close to a lidar track's is the same object
-  declare_parameter<double>("camera_tracking.duplicate_margin", 0.3);
+
 }
 
 PerceptionNode::~PerceptionNode() = default;
@@ -157,16 +157,11 @@ PerceptionNode::CallbackReturn PerceptionNode::on_configure(const rclcpp_lifecyc
     return CallbackReturn::FAILURE;
   }
   tracker_ = std::make_unique<ObstacleTracker>(o);
-  camera_tracker_.reset();
-  if (get_parameter("camera_tracking.enabled").as_bool() &&
-    (!extra_cloud_topics_.empty() || !depth_image_topic_.empty()))
-  {
-    TrackerOptions co = o;
-    co.fov_down = get_parameter("camera_tracking.fov_down").as_double();
-    camera_tracker_ = std::make_unique<ObstacleTracker>(co);
-    camera_stride_ = static_cast<int>(std::max<int64_t>(1, get_parameter("camera_tracking.stride").as_int()));
-    camera_duplicate_margin_ = get_parameter("camera_tracking.duplicate_margin").as_double();
-  }
+  camera_tracking_ = get_parameter("camera_tracking.enabled").as_bool() &&
+    (!extra_cloud_topics_.empty() || !depth_image_topic_.empty());
+  camera_source_.fov_down = get_parameter("camera_tracking.fov_down").as_double();
+  camera_source_.primary = false;
+  camera_stride_ = static_cast<int>(std::max<int64_t>(1, get_parameter("camera_tracking.stride").as_int()));
 
   static_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(static_topic_, rclcpp::SensorDataQoS());
   obstacles_pub_ = create_publisher<uav_nav_msgs::msg::DynamicObstacleArray>(obstacles_topic_, rclcpp::QoS(5));
@@ -190,7 +185,7 @@ PerceptionNode::CallbackReturn PerceptionNode::on_configure(const rclcpp_lifecyc
   RCLCPP_INFO(
     get_logger(), "Configured: %s -> %s (static) + %s (moving objects), map from %s%s%s",
     cloud_topic_.c_str(), static_topic_.c_str(), obstacles_topic_.c_str(), map_source_.c_str(),
-    extra.empty() ? "" : camera_tracker_ ? "; moving objects also tracked in" : "; moving objects removed from",
+    extra.empty() ? "" : camera_tracking_ ? "; moving objects also tracked in" : "; moving objects removed from",
     extra.empty() ? "" : extra.substr(1).c_str());
   return CallbackReturn::SUCCESS;
 }
@@ -258,7 +253,6 @@ PerceptionNode::CallbackReturn PerceptionNode::on_deactivate(const rclcpp_lifecy
   marker_pub_->on_deactivate();
   std::lock_guard<std::mutex> lock(scan_mutex_);
   if (tracker_) {tracker_->reset();}
-  if (camera_tracker_) {camera_tracker_->reset();}
   lidar_pose_ = camera_pose_ = SensorPose();
   return CallbackReturn::SUCCESS;
 }
@@ -273,7 +267,6 @@ PerceptionNode::CallbackReturn PerceptionNode::on_cleanup(const rclcpp_lifecycle
   marker_pub_.reset();
   std::lock_guard<std::mutex> lock(scan_mutex_);
   tracker_.reset();
-  camera_tracker_.reset();
   map_.reset();
   return CallbackReturn::SUCCESS;
 }
@@ -361,8 +354,7 @@ void PerceptionNode::processExtraCloud(const sensor_msgs::msg::PointCloud2 & clo
   Eigen::Vector3d origin;
   if (!loadScan(*msg, rot, origin)) {return;}
   const double t = rclcpp::Time(msg->header.stamp).seconds();
-  auto dynamic = tracker_->inMovingObjects(points_, t, extra_margin_, coast_growth_);
-  if (camera_tracker_) {
+  if (camera_tracking_) {
     // Every stride-th pixel of every stride-th row (an organised cloud), or every stride^2-th
     // point: about the lidar's point count, enough for objects close in front.
     const size_t stride = static_cast<size_t>(tracker_stride);
@@ -375,11 +367,13 @@ void PerceptionNode::processExtraCloud(const sensor_msgs::msg::PointCloud2 & clo
         i % (stride * stride) == 0;
       if (keep) {sparse.push_back(points_[k]);}
     }
+    // Into the lidar's tracker: an object seen by both sensors is one track.
     const bool steady = steadySince(camera_pose_, t, rot, origin);
-    camera_tracker_->update(t, sparse, origin, map_, steady);
-    const auto in_camera = camera_tracker_->inMovingObjects(points_, t, extra_margin_, coast_growth_);
-    for (size_t k = 0; k < dynamic.size(); ++k) {dynamic[k] |= in_camera[k];}
+    tracker_->update(t, sparse, origin, map_, steady, camera_source_);
+    ++camera_scans_;
   }
+  // Every point in a moving object's box (as now predicted), not only the sparse ones.
+  const auto dynamic = tracker_->inMovingObjects(points_, t, extra_margin_, coast_growth_);
   extra_removed_ += publishStatic(*msg, dynamic);
   ++extra_scans_;
   ++diag_extra_scans_;
@@ -399,35 +393,19 @@ void PerceptionNode::cloudCallback(const sensor_msgs::msg::PointCloud2::ConstSha
   const bool steady = steadySince(lidar_pose_, t, rot, origin);
   unsteady_scans_ += !steady;
   auto dynamic = tracker_->update(t, points_, origin, map_, steady);
-  if (camera_tracker_) {
-    // What the camera tracks is not mapped from the lidar either.
-    const auto in_camera = camera_tracker_->inMovingObjects(points_, t, extra_margin_, coast_growth_);
-    for (size_t k = 0; k < dynamic.size(); ++k) {dynamic[k] |= in_camera[k];}
+  if (camera_tracking_) {
+    // What the camera sees moving is not mapped from the lidar either, also where the lidar's
+    // own clusters missed it (inside its box, but split off or too few points).
+    const auto in_moving = tracker_->inMovingObjects(points_, t, extra_margin_, coast_growth_);
+    for (size_t k = 0; k < dynamic.size(); ++k) {dynamic[k] |= in_moving[k];}
   }
 
   // Moving objects first: the map server clears their trail before it maps the static scan.
   auto out = std::make_unique<uav_nav_msgs::msg::DynamicObstacleArray>();
   out->header.stamp = msg->header.stamp;
   out->header.frame_id = map_frame_;
-  // The lidar's moving objects, then the camera's that no lidar track covers.
-  auto moving = tracker_->moving();
-  const size_t from_lidar = moving.size();
-  if (camera_tracker_) {
-    for (auto track : camera_tracker_->moving()) {
-      Eigen::AlignedBox3d box(track.predicted(t) - 0.5 * track.size, track.predicted(t) + 0.5 * track.size);
-      box.min().array() -= camera_duplicate_margin_;
-      box.max().array() += camera_duplicate_margin_;
-      bool duplicate = false;
-      for (size_t i = 0; i < from_lidar && !duplicate; ++i) {
-        const Eigen::Vector3d c = moving[i].predicted(t);
-        duplicate = box.intersects(Eigen::AlignedBox3d(c - 0.5 * moving[i].size, c + 0.5 * moving[i].size));
-      }
-      if (duplicate) {continue;}
-      track.id += kCameraIdOffset;
-      moving.push_back(std::move(track));
-      ++camera_published_;
-    }
-  }
+  // Both sensors' moving objects: one tracker, so one track each.
+  const auto moving = tracker_->moving();
   for (const auto & track : moving) {
     uav_nav_msgs::msg::DynamicObstacle o;
     o.id = track.id;
@@ -508,19 +486,11 @@ void PerceptionNode::publishMarkers(const std_msgs::msg::Header & header)
   clear.action = visualization_msgs::msg::Marker::DELETEALL;
   arr.markers.push_back(clear);
   int id = 0;
-  std::vector<Track> all = tracker_->tracks();
-  if (camera_tracker_) {
-    for (auto tr : camera_tracker_->tracks()) {
-      tr.id += kCameraIdOffset;
-      all.push_back(std::move(tr));
-    }
-  }
-  for (const auto & tr : all) {
+  for (const auto & tr : tracker_->tracks()) {
     visualization_msgs::msg::Marker box;
     box.header.frame_id = map_frame_;
     box.header.stamp = header.stamp;
-    const std::string sensor = tr.id >= kCameraIdOffset ? "camera_" : "";
-    box.ns = sensor + (tr.moving ? "moving" : "tracked");
+    box.ns = tr.moving ? "moving" : "tracked";
     box.id = id++;
     box.type = visualization_msgs::msg::Marker::CUBE;
     box.pose.position.x = tr.centre.x();
@@ -599,12 +569,8 @@ void PerceptionNode::diagnose(diagnostic_updater::DiagnosticStatusWrapper & stat
     stat.addf("extra cloud processing [ms/scan]", "%.2f",
       diag_extra_scans_ ? diag_extra_ms_ / diag_extra_scans_ : 0.0);
   }
-  if (camera_tracker_) {
-    size_t camera_moving = 0;
-    for (const auto & tr : camera_tracker_->tracks()) {camera_moving += tr.moving;}
-    stat.addf("camera: moving objects", "%zu", camera_moving);
-    stat.addf("camera: tracked clusters", "%zu", camera_tracker_->tracks().size());
-    stat.addf("camera-only moving-object messages (total)", "%zu", camera_published_);
+  if (camera_tracking_) {
+    stat.addf("depth camera scans tracked (total)", "%zu", camera_scans_);
   }
   diag_scans_ = diag_points_ = diag_extra_scans_ = 0;
   diag_ms_ = diag_extra_ms_ = 0.0;

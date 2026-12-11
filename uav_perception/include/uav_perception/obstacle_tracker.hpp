@@ -43,6 +43,10 @@
 // a scan that cannot tell (a partial view, the bottom at the edge of the view) leaves it.
 // The planner and controller keep a floating object's box as it is, others reach the ground.
 //
+// One tracker takes the scans of every sensor (ScanSource): the lidar's, and the depth
+// camera's in front and below the lidar's view, so an object seen by both is one track, kept
+// up to date by either, not two that take each other's clusters.
+//
 // What a scan shows of an object that goes on below the lidar's view (a person close to the
 // drone: only the part above the lower edge of the view) is its top: a cluster whose bottom
 // is at that edge counts down to the ground (cut_to_ground), so a track born from a top has
@@ -114,6 +118,16 @@ struct TrackerOptions
   double floating_clearance{1.0};   // [m] a floating object's bottom is this far above ground_z
   double view_margin{0.3};          // [m] ... and above the lower edge of the lidar's view
   int floating_confirm{3};          // scans in a row with nothing under it
+};
+
+// Which sensor a scan comes from, for one tracker fed by several (the lidar and the depth
+// camera): the lower edge of its view, and whether it is the primary one, the all-round
+// sensor whose scans drop lost tracks. A forward camera that does not see an object beside
+// the drone says nothing about it being gone.
+struct ScanSource
+{
+  double fov_down{0.2618};  // [rad] lower edge of this sensor's view below horizontal
+  bool primary{true};
 };
 
 struct Cluster
@@ -204,6 +218,13 @@ public:
   std::vector<uint8_t> update(
     double t, const std::vector<Eigen::Vector3d> & points, const Eigen::Vector3d & sensor,
     const std::shared_ptr<const uav_nav_core::OccupancySnapshot> & map, bool steady = true);
+  // The same for a scan of another sensor (`source`): its view's lower edge in place of
+  // fov_down for this scan; a scan that is not primary matches, updates and starts tracks but
+  // drops none. A scan older than a track's last update does not move it back in time.
+  std::vector<uint8_t> update(
+    double t, const std::vector<Eigen::Vector3d> & points, const Eigen::Vector3d & sensor,
+    const std::shared_ptr<const uav_nav_core::OccupancySnapshot> & map, bool steady,
+    const ScanSource & source);
   // The track's predicted box at t lies in the blind zone below the lidar's view.
   bool hiddenBelowView(const Track & tr, double t, const Eigen::Vector3d & sensor) const;
 
@@ -250,6 +271,7 @@ private:
   std::shared_ptr<const uav_nav_core::OccupancySnapshot> laggedMap(double t, double * map_time) const;
 
   TrackerOptions options_;
+  double view_fov_down_{0.2618};  // the lower edge of the view of the scan being processed
   std::vector<Track> tracks_;
   std::vector<Cluster> clusters_;
   std::deque<std::pair<double, std::shared_ptr<const uav_nav_core::OccupancySnapshot>>> maps_;
