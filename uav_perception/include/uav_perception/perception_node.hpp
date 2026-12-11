@@ -32,6 +32,8 @@
 #include <message_filters/subscriber.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_lifecycle/lifecycle_node.hpp>
+#include <sensor_msgs/msg/camera_info.hpp>
+#include <sensor_msgs/msg/image.hpp>
 #include <sensor_msgs/msg/point_cloud2.hpp>
 #include <tf2_ros/buffer.hpp>
 #include <tf2_ros/message_filter.hpp>
@@ -53,6 +55,8 @@ public:
   using CallbackReturn = rclcpp_lifecycle::node_interfaces::LifecycleNodeInterface::CallbackReturn;
   using CloudFilter =
     tf2_ros::MessageFilter<sensor_msgs::msg::PointCloud2, uav_nav_core::TfBuffer>;
+  using ImageFilter =
+    tf2_ros::MessageFilter<sensor_msgs::msg::Image, uav_nav_core::TfBuffer>;
 
   explicit PerceptionNode(const rclcpp::NodeOptions & options = rclcpp::NodeOptions());
   ~PerceptionNode() override;
@@ -67,6 +71,12 @@ protected:
 private:
   void cloudCallback(const sensor_msgs::msg::PointCloud2::ConstSharedPtr & msg);
   void extraCloudCallback(const sensor_msgs::msg::PointCloud2::ConstSharedPtr & msg);
+  // The depth camera's image (depth_camera.image): made into a cloud here, thinned by
+  // depth_camera.stride, then the same as an extra cloud.
+  void depthImageCallback(const sensor_msgs::msg::Image::ConstSharedPtr & msg);
+  // An extra cloud (the depth camera's): moving objects taken out, the rest to static_cloud,
+  // and the camera tracker's scan of every tracker_stride-th point. With scan_mutex_ held.
+  void processExtraCloud(const sensor_msgs::msg::PointCloud2 & msg, int tracker_stride);
   // points_ / index_ from the scan (map frame); false if its tf is unknown.
   bool loadScan(
     const sensor_msgs::msg::PointCloud2 & msg, Eigen::Matrix3d & rot, Eigen::Vector3d & origin);
@@ -81,6 +91,9 @@ private:
   std::string map_topic_, map_updates_topic_, map_source_;
   double min_z_{0.3}, max_z_{6.0}, max_range_{30.0};
   std::vector<std::string> extra_cloud_topics_;
+  // depth_camera.*: the depth image and its camera_info (empty: none), every stride-th pixel.
+  std::string depth_image_topic_, depth_info_topic_;
+  int depth_stride_{2};
   double extra_margin_{0.2};  // [m] around moving objects' boxes in the extra clouds
   bool markers_{true};
   TrackerOptions tracker_options_;
@@ -127,6 +140,13 @@ private:
     std::shared_ptr<CloudFilter> filter;
   };
   std::vector<CloudInput> extra_clouds_;
+  std::unique_ptr<message_filters::Subscriber<sensor_msgs::msg::Image>> image_sub_;
+  std::shared_ptr<ImageFilter> image_filter_;
+  rclcpp::Subscription<sensor_msgs::msg::CameraInfo>::SharedPtr info_sub_;
+  std::mutex info_mutex_;  // the info comes on the executor, the image maybe on tf's thread
+  sensor_msgs::msg::CameraInfo::ConstSharedPtr depth_info_;
+  sensor_msgs::msg::PointCloud2 depth_cloud_;  // reused: its buffer is not allocated per image
+  size_t depth_images_{0}, depth_refused_{0};
   std::unique_ptr<diagnostic_updater::Updater> diagnostics_;
 
   bool active_{false};

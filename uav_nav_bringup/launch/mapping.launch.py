@@ -18,7 +18,7 @@ set the camera_* mount arguments.
 from launch import LaunchDescription
 from launch.actions import DeclareLaunchArgument
 from launch.conditions import IfCondition
-from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution
+from launch.substitutions import Command, LaunchConfiguration, PathJoinSubstitution, PythonExpression
 from launch_ros.actions import ComposableNodeContainer, Node
 from launch_ros.descriptions import ComposableNode
 from launch_ros.parameter_descriptions import ParameterValue
@@ -66,6 +66,9 @@ def generate_launch_description():
                               description='Depth image (32FC1 m or 16UC1 mm)'),
         DeclareLaunchArgument('depth_camera_info', default_value='/depth_camera/camera_info'),
         DeclareLaunchArgument('depth_cloud_topic', default_value='/depth_camera/points'),
+        DeclareLaunchArgument('depth_cloud', default_value='true',
+                              description='Run depth_image_proc for the depth cloud (false: '
+                              'the perception node makes it from the image itself)'),
         DeclareLaunchArgument('drone_pose', default_value='true',
                               description='Start drone_pose (map -> base_link tf from PX4)'),
         DeclareLaunchArgument('gz_bridge', default_value='false',
@@ -116,7 +119,9 @@ def generate_launch_description():
             namespace='',
             package='rclcpp_components',
             executable='component_container',
-            condition=IfCondition(LaunchConfiguration('depth_camera')),
+            condition=IfCondition(PythonExpression([
+                "'", LaunchConfiguration('depth_camera'), "'.lower() in ('true', '1', 'yes') and '",
+                LaunchConfiguration('depth_cloud'), "'.lower() in ('true', '1', 'yes')"])),
             composable_node_descriptions=[
                 ComposableNode(
                     package='depth_image_proc',

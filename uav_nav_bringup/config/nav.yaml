@@ -140,6 +140,11 @@ perception:
     max_z: 8.0
     max_range: 20.0                   # [m] farther points are left alone
     extra_clouds_margin: 0.2          # [m] around moving objects' boxes in the depth cloud
+    # The depth camera's image (the launch file sets depth_camera.image and .info): the cloud
+    # is made here from every stride-th pixel of every stride-th row (19,200 of 320x240 at 2;
+    # depth_image_proc sent all 76,800), then moving objects out, the rest to the map.
+    depth_camera:
+      stride: 2
     markers: true                     # ~/markers: tracked (grey) and moving (orange) boxes
     # An object out of view (or seen only in part) is published as a box from where it was
     # last fully seen to where its velocity predicts it, grown per side by this * its speed *
@@ -198,7 +203,7 @@ perception:
     # options; its moving objects go out with the lidar's unless a lidar track covers them.
     camera_tracking:
       enabled: true
-      stride: 4                       # every 4th pixel of every 4th row (~4800 of 320x240)
+      stride: 4                       # every 4th pixel of every 4th row of the image (~4800)
       fov_down: 0.567                 # [rad] lower edge of the camera's view (65 deg vertical)
       duplicate_margin: 0.3           # [m] a camera box this close to a lidar box is the same
 
