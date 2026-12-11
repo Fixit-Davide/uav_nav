@@ -7,7 +7,7 @@
   from drone_pose, PX4 odometry).
 
     base_link
-    |- lidar_link                    16-channel lidar, lidar_z above base_link
+    |- lidar_link                    Mid-360-like lidar, lidar_z above base_link (under it)
     `- depth_camera_link             front depth camera: camera_x ahead, camera_z up, pitched
        |                             camera_pitch down (x forward, as the camera looks)
        `- depth_camera_optical_frame z forward, x right, y down: the depth image and its cloud
@@ -17,7 +17,7 @@
 <robot name="x500_lidar_3d" xmlns:xacro="http://www.ros.org/wiki/xacro">
   <xacro:arg name="base_frame" default="base_link"/>
   <xacro:arg name="lidar_frame" default="lidar_link"/>
-  <xacro:arg name="lidar_z" default="0.30"/>
+  <xacro:arg name="lidar_z" default="-0.10"/>
   <xacro:arg name="camera_x" default="0.12"/>
   <xacro:arg name="camera_z" default="0.05"/>
   <xacro:arg name="camera_pitch" default="0.349"/>

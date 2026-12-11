@@ -1,9 +1,11 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
-  PX4 x500 + 16-channel 3D lidar (VLP-16-like) + a front depth camera (RealSense D435-like),
-  for the UAV navigation servers.
-  - Lidar: gz topic /lidar/points (gz.msgs.PointCloudPacked), frame_id "lidar_link", 360 deg
-    around, +-15 deg up and down: it does not see the ground or low objects close in front.
+  PX4 x500 + a 3D lidar (Livox Mid-360-like, mounted upside down under the frame) + a front
+  depth camera (RealSense D435-like), for the UAV navigation servers.
+  - Lidar: gz topic /lidar/points (gz.msgs.PointCloudPacked), frame_id "lidar_link", 0.10 m
+    under base_link, 360 deg around, 52 deg down to 7 deg up in 32 rows (the Mid-360's -7 to
+    +52 deg, upside down; its non-repeating pattern as fixed rows): a 1.8 m person stays in
+    view right up to the drone, beside and behind it too. It sees little above the drone.
   - Depth camera: gz topics /depth_camera/image (gz.msgs.Image, 32FC1 metres) and
     /depth_camera/camera_info, frame_id "depth_camera_optical_frame". 87 x 65 deg, 0.3-10 m,
     320 x 240 at 10 Hz, pitched 20 deg down: it covers the space in front of and below the
@@ -18,7 +20,7 @@
     </include>
 
     <link name="lidar_link">
-      <pose relative_to="base_link">0 0 0.30 0 0 0</pose>
+      <pose relative_to="base_link">0 0 -0.10 0 0 0</pose>
       <inertial>
         <mass>0.05</mass>
         <inertia>
@@ -45,10 +47,10 @@
               <max_angle>3.14159</max_angle>
             </horizontal>
             <vertical>
-              <samples>16</samples>
+              <samples>32</samples>
               <resolution>1</resolution>
-              <min_angle>-0.2618</min_angle>
-              <max_angle>0.2618</max_angle>
+              <min_angle>-0.9076</min_angle>
+              <max_angle>0.1222</max_angle>
             </vertical>
           </scan>
           <range>

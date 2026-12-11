@@ -52,7 +52,7 @@ def generate_launch_description():
         DeclareLaunchArgument('lidar_frame', default_value='lidar_link',
                               description='frame_id of the lidar point cloud'),
         # The sensor mounts: must match sim/models/x500_lidar_3d/model.sdf in simulation.
-        DeclareLaunchArgument('lidar_z', default_value='0.30',
+        DeclareLaunchArgument('lidar_z', default_value='-0.10',
                               description='Lidar height above base_link [m]'),
         DeclareLaunchArgument('camera_x', default_value='0.12',
                               description='Depth camera ahead of base_link [m]'),
