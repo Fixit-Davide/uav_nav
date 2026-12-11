@@ -230,9 +230,10 @@ planner_server:
       # the route was blocked again with every scan that mapped it higher. 0: off.
       over_seen_fraction: 0.6
       # ... unless the way around is this many times as long or more: from between a maze's
-      # 5 m walls the lidar never sees their tops, and going round took 100 s more or timed
-      # out (obstacle_course, sim/bench). 0: never over an unseen top.
-      unseen_over_detour: 2.0
+      # 5 m walls the lidar (7 deg up at most) never sees their tops, and going round took
+      # 100 s more or timed out (obstacle_course, sim/bench); the refused ones were 1.45-1.96
+      # times as long around. 0: never over an unseen top.
+      unseen_over_detour: 1.4
     route_reuse:                      # keep the last A* route while it is still free
       enabled: true                   # and the goal is the same: no A* on every segment
       max_deviation: 2.0              # [m] ... and the start is at most this far from it
