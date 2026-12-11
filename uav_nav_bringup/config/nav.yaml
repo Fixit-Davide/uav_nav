@@ -204,14 +204,15 @@ perception:
     steady:
       max_turn_rate: 0.6              # [rad/s]
       max_vertical_speed: 0.8         # [m/s]
-    # The depth camera's points go into the lidar's tracker too: what is close in front and
-    # below the lidar's view (a person walking up under the drone). An object both sensors see
+    # The depth camera's points go into the lidar's tracker too: what is ahead and above the
+    # lidar's view (a ball flying in over it). An object both sensors see
     # is one track; the camera's scans start and update tracks but drop none (it looks forward
     # only: an object beside the drone is not gone because the camera does not see it).
     camera_tracking:
       enabled: true
       stride: 4                       # every 4th pixel of every 4th row of the image (~4800)
-      fov_down: 0.567                 # [rad] lower edge of the camera's view (65 deg vertical)
+      fov_down: 0.218                 # [rad] lower edge of the camera's view (65 deg vertical,
+                                      # pitched 20 deg up: 12.5 deg down)
 
 # Two levels: a global route over the whole planning volume, then the local planner plans the
 # flyable path along its first local.horizon metres, inside a window around that part of it.
