@@ -130,20 +130,45 @@ void ObstacleTracker::cluster(const std::vector<Eigen::Vector3d> & points)
 }
 
 Eigen::Vector3d ObstacleTracker::boxCentre(
-  const Cluster & c, const Eigen::Vector3d & size, const Eigen::Vector3d & sensor)
+  const Eigen::AlignedBox3d & c, const Eigen::Vector3d & size, const Eigen::Vector3d & sensor)
 {
-  Eigen::Vector3d centre = 0.5 * (c.min + c.max);
+  Eigen::Vector3d centre = c.center();
   for (int a = 0; a < 2; ++a) {
-    const double ext = c.max[a] - c.min[a];
+    const double ext = c.max()[a] - c.min()[a];
     if (ext >= size[a] - 1e-6) {continue;}  // all of it in view
     // Part of it is hidden: the face nearest the sensor is a real face of the box.
-    if (sensor[a] < c.min[a]) {
-      centre[a] = c.min[a] + 0.5 * size[a];
-    } else if (sensor[a] > c.max[a]) {
-      centre[a] = c.max[a] - 0.5 * size[a];
+    if (sensor[a] < c.min()[a]) {
+      centre[a] = c.min()[a] + 0.5 * size[a];
+    } else if (sensor[a] > c.max()[a]) {
+      centre[a] = c.max()[a] - 0.5 * size[a];
     }
   }
   return centre;
+}
+
+double ObstacleTracker::viewLow(
+  const Eigen::Vector3d & lo, const Eigen::Vector3d & hi, const Eigen::Vector3d & sensor) const
+{
+  const Eigen::Vector2d d = ((0.5 * (lo + hi) - sensor).head<2>().cwiseAbs() -
+    0.5 * (hi - lo).head<2>()).cwiseMax(Eigen::Vector2d::Zero());
+  return sensor.z() - d.norm() * std::tan(options_.fov_down);
+}
+
+bool ObstacleTracker::cutByView(const Cluster & c, const Eigen::Vector3d & sensor) const
+{
+  // Down at the ground, or ending above the edge of the view: all of it is in view.
+  return c.min.z() > options_.ground_z + options_.cluster_resolution &&
+         c.min.z() < viewLow(c.min, c.max, sensor) + options_.view_margin;
+}
+
+Eigen::AlignedBox3d ObstacleTracker::seenBox(
+  const Cluster & c, const Eigen::Vector3d & sensor, bool floating, bool * cut) const
+{
+  Eigen::AlignedBox3d b(c.min, c.max);
+  const bool down = options_.cut_to_ground && !floating && cutByView(c, sensor);
+  if (down) {b.min().z() = options_.ground_z;}
+  if (cut) {*cut = down;}
+  return b;
 }
 
 double ObstacleTracker::freeFraction(
@@ -176,9 +201,7 @@ int ObstacleTracker::emptyBelow(
   const double bottom = c.min.z();
   if (bottom < options_.ground_z + options_.floating_clearance) {return -1;}
   // Lower edge of the view at the nearest side of the footprint: the highest it is there.
-  const Eigen::Vector2d d = ((0.5 * (c.min + c.max) - sensor).head<2>().cwiseAbs() -
-    0.5 * (c.max - c.min).head<2>()).cwiseMax(Eigen::Vector2d::Zero());
-  const double view_low = sensor.z() - d.norm() * std::tan(options_.fov_down);
+  const double view_low = viewLow(c.min, c.max, sensor);
   if (bottom < view_low + options_.view_margin) {return 0;}  // it may end at the view's edge
   // Any point of the scan under its footprint, between the view's edge and its bottom?
   const double margin = options_.cluster_resolution;
@@ -192,8 +215,12 @@ int ObstacleTracker::emptyBelow(
   return 1;
 }
 
-bool ObstacleTracker::partialView(const Cluster & c, const Track & tr) const
+bool ObstacleTracker::partialView(
+  const Cluster & c, const Track & tr, const Eigen::Vector3d & sensor) const
 {
+  // A guessed height (taken down to the ground from a view cut at the edge of the view) is
+  // replaced by the first view not cut there, however small.
+  if (tr.height_guessed && !cutByView(c, sensor)) {return false;}
   // Within its height: not a different object above or below it. The box's height stays as
   // it was while only part of it is seen, so its last centre is good enough here.
   constexpr double margin = 0.3;  // [m]
@@ -252,8 +279,9 @@ std::vector<uint8_t> ObstacleTracker::update(
       const Cluster & cl = clusters_[c];
       if (!cl.trackable) {continue;}
       // A partial view's centre is not at the box's height: compare horizontally.
-      const Eigen::Vector3d r = boxCentre(cl, tr.size, sensor) - predicted;
-      const double d = partialView(cl, tr) ? r.head<2>().norm() : r.norm();
+      const Eigen::Vector3d r = boxCentre(seenBox(cl, sensor, tr.floating), tr.size, sensor) -
+        predicted;
+      const double d = partialView(cl, tr, sensor) ? r.head<2>().norm() : r.norm();
       if (d <= options_.gate ||
         (d <= wide_gate && (cl.max - cl.min).head<2>().maxCoeff() <= max_width &&
         clearOfStructure(c)))
@@ -278,8 +306,9 @@ std::vector<uint8_t> ObstacleTracker::update(
     if (track_of[c] < 0) {
       Track tr;
       tr.id = next_id_++;
-      tr.size = cl.max - cl.min;
-      tr.centre = 0.5 * (cl.min + cl.max);
+      const Eigen::AlignedBox3d seen = seenBox(cl, sensor, false, &tr.height_guessed);
+      tr.size = seen.sizes();
+      tr.centre = seen.center();
       tr.position = tr.first_position = tr.centre;
       tr.first_time = tr.last_time = t;
       tr.hits = 1;
@@ -296,7 +325,7 @@ std::vector<uint8_t> ObstacleTracker::update(
     // comes close): it shows where the object is horizontally, not its height or size. The
     // track follows it sideways and is not coasting; size, votes and the floating test wait
     // for a full view (a top alone looks like an object with empty space under it).
-    if (partialView(cl, tr)) {
+    if (partialView(cl, tr, sensor)) {
       ++tr.partial_views;
       const double dt = t - tr.last_time;
       if (dt > 1e-6) {
@@ -318,11 +347,18 @@ std::vector<uint8_t> ObstacleTracker::update(
       continue;
     }
     // Largest extent over trail_time: the size of the object, whatever is in view now.
-    tr.extents.emplace_back(t, cl.max - cl.min);
+    bool cut = false;
+    const Eigen::AlignedBox3d seen = seenBox(cl, sensor, tr.floating, &cut);
+    if (tr.height_guessed && !cut) {
+      // The first view not cut at the edge: its height replaces the guessed one.
+      tr.extents.clear();
+      tr.height_guessed = false;
+    }
+    tr.extents.emplace_back(t, seen.sizes());
     while (t - tr.extents.front().first > options_.trail_time) {tr.extents.pop_front();}
     tr.size = Eigen::Vector3d::Zero();
     for (const auto & [te, e] : tr.extents) {tr.size = tr.size.cwiseMax(e);}
-    tr.centre = boxCentre(cl, tr.size, sensor);
+    tr.centre = boxCentre(seen, tr.size, sensor);
     const double dt = t - tr.last_time;
     if (dt > 1e-6) {
       const Eigen::Vector3d predicted = tr.position + tr.velocity * dt;
@@ -349,7 +385,17 @@ std::vector<uint8_t> ObstacleTracker::update(
     if (below > 0) {
       ++tr.floating_scans;
       tr.grounded_scans = 0;
-      tr.floating = tr.floating || tr.floating_scans >= options_.floating_confirm;
+      if (!tr.floating && tr.floating_scans >= options_.floating_confirm) {
+        // Flying after all: the heights taken down to the ground from views at the edge of
+        // the view were not its own. Its size starts again from this view.
+        tr.floating = true;
+        tr.extents.assign(1, {t, cl.max - cl.min});
+        tr.height_guessed = false;
+        tr.size = cl.max - cl.min;
+        tr.centre = boxCentre(Eigen::AlignedBox3d(cl.min, cl.max), tr.size, sensor);
+        tr.position.z() = tr.centre.z();
+        tr.velocity.z() = 0.0;
+      }
     } else if (below < 0) {
       ++tr.grounded_scans;
       tr.floating_scans = 0;

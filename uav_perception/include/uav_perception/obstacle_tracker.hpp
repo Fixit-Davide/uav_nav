@@ -42,6 +42,11 @@
 // its footprint between that edge and its bottom. A scan with something under it clears it;
 // a scan that cannot tell (a partial view, the bottom at the edge of the view) leaves it.
 // The planner and controller keep a floating object's box as it is, others reach the ground.
+//
+// What a scan shows of an object that goes on below the lidar's view (a person close to the
+// drone: only the part above the lower edge of the view) is its top: a cluster whose bottom
+// is at that edge counts down to the ground (cut_to_ground), so a track born from a top has
+// the object's height and centre, not the top's, and a later full view matches it.
 #ifndef UAV_PERCEPTION__OBSTACLE_TRACKER_HPP_
 #define UAV_PERCEPTION__OBSTACLE_TRACKER_HPP_
 
@@ -95,6 +100,11 @@ struct TrackerOptions
   // (box top under the lower edge of the vertical field of view, fov_down)
   double hidden_coast_time{8.0};
   double fov_down{0.2618};          // [rad] lower edge of the lidar's view below horizontal
+  // A cluster whose bottom is at the lower edge of the lidar's view (within view_margin) and
+  // above the ground is the top of something that goes on below the view: its box reaches
+  // down to ground_z, as the planner and controller take a non-floating object's box anyway.
+  // Not for floating tracks. false: the box is what is in view.
+  bool cut_to_ground{true};
   // A cluster less tall than this fraction of the track's box, and within its height, is a
   // partial view (the top of a person above the lower edge of the view): it updates the
   // track's horizontal position and velocity only, and keeps it from coasting.
@@ -125,6 +135,10 @@ struct Track
   int hits{0};
   int votes{0};  // passing scans minus failing ones (never below 0), see nextVotes
   int partial_views{0};  // scans that saw only part of its height (see partial_view_fraction)
+  // Its height is a guess: it was first seen cut by the lower edge of the view and taken down
+  // to the ground (TrackerOptions::cut_to_ground). The first view not cut there replaces it,
+  // and is not a partial view however small (a ball first seen from close by).
+  bool height_guessed{false};
   bool moving{false};
   double free_fraction{0.0};  // of the last cluster, see TrackerOptions::min_free_fraction
   bool near_structure{false};  // its box touched the map's occupied voxels (last scan)
@@ -210,13 +224,23 @@ private:
   void cluster(const std::vector<Eigen::Vector3d> & points);
   // Box centre of cluster c for a track whose box is `size`, seen from `sensor`.
   static Eigen::Vector3d boxCentre(
-    const Cluster & c, const Eigen::Vector3d & size, const Eigen::Vector3d & sensor);
+    const Eigen::AlignedBox3d & c, const Eigen::Vector3d & size, const Eigen::Vector3d & sensor);
+  // Height of the lower edge of the lidar's view over the side of box [lo, hi] nearest the
+  // sensor (the highest it is under the box).
+  double viewLow(
+    const Eigen::Vector3d & lo, const Eigen::Vector3d & hi, const Eigen::Vector3d & sensor) const;
+  // The box of what cluster c shows: down to ground_z when it is cut by the lower edge of the
+  // view (cut_to_ground) and the track is not floating.
+  Eigen::AlignedBox3d seenBox(
+    const Cluster & c, const Eigen::Vector3d & sensor, bool floating, bool * cut = nullptr) const;
+  // Cluster c's bottom is at the lower edge of the view, above the ground.
+  bool cutByView(const Cluster & c, const Eigen::Vector3d & sensor) const;
   double freeFraction(
     const Cluster & c, const std::vector<Eigen::Vector3d> & points,
     const uav_nav_core::OccupancySnapshot * map) const;
   bool touchesStructure(const Cluster & c, const uav_nav_core::OccupancySnapshot * map) const;
   // Cluster c shows only part of track tr's height, and lies within it (partial_view_fraction).
-  bool partialView(const Cluster & c, const Track & tr) const;
+  bool partialView(const Cluster & c, const Track & tr, const Eigen::Vector3d & sensor) const;
   // What this scan says about the space under cluster c: +1 seen empty, -1 something under
   // it (or too low to fly under), 0 cannot tell (below the lidar's view).
   int emptyBelow(

@@ -480,7 +480,9 @@ TEST(ObstacleTracker, OtherSensorsPointsInMovingObjectsAreFlagged)
   const std::vector<Eigen::Vector3d> cam = {
     {5.8, y, 1.0}, {6.0, y + 0.2, 1.7},  // on the person
     {6.0, y + 0.4, 1.0},                 // just beside: within the 0.2 m margin
-    {6.0, y, 0.0}, {9.0, 0.0, 1.0}, {6.0, y + 1.5, 1.0}};  // ground, a wall, farther along
+    // The ground beside it (under it is in its box: seen with its bottom at the edge of the
+    // view, it reaches down to the ground), a wall, farther along.
+    {7.0, y, 0.0}, {9.0, 0.0, 1.0}, {6.0, y + 1.5, 1.0}};
   const auto flags = tracker.inMovingObjects(cam, t_cam, 0.2);
   ASSERT_EQ(flags.size(), cam.size());
   EXPECT_EQ(flags[0], 1);
@@ -617,4 +619,133 @@ TEST(ObstacleTracker, ThePartOfAPersonAboveTheViewIsNotFloating)
   // person is seen, from there up, and it ends at the edge of the view: it cannot tell.
   const double edge = 2.0 - 2.75 * std::tan(0.2618);
   EXPECT_FALSE(floatingAfterFlight(3.0, {0.5, 0.5, 1.8}, 0.9, false, edge));
+}
+
+namespace
+{
+
+// What the lidar at `eye` sees of a box: its visible faces above the lower edge of the view
+// (fov_down 15 deg below horizontal), as for a person close to the drone.
+std::vector<Eigen::Vector3d> inView(
+  const Eigen::Vector3d & centre, const Eigen::Vector3d & size, const Eigen::Vector3d & eye)
+{
+  std::vector<Eigen::Vector3d> pts, kept;
+  visibleFaces(centre, size, eye, pts);
+  for (const auto & p : pts) {
+    if (p.z() >= eye.z() - (p - eye).head<2>().norm() * std::tan(0.2618)) {kept.push_back(p);}
+  }
+  return kept;
+}
+
+}  // namespace
+
+TEST(ObstacleTracker, ATrackBornFromATopCutByTheViewHasTheObjectsHeight)
+{
+  // A 1.8 m person 2.5 m from a lidar at 2 m: the view's lower edge there is at 1.3 m.
+  const Eigen::Vector3d eye(0.0, 0.0, 2.0);
+  const auto map = emptyFieldMap(eye);
+  const Eigen::Vector3d size(0.5, 0.5, 1.8);
+  const Eigen::Vector3d centre(2.75, 0.0, 0.9);
+  for (const bool cut : {true, false}) {
+    TrackerOptions o;
+    o.cut_to_ground = cut;
+    ObstacleTracker tracker(o);
+    tracker.update(0.0, inView(centre, size, eye), eye, map);
+    ASSERT_EQ(tracker.tracks().size(), 1u);
+    const auto & tr = tracker.tracks()[0];
+    if (cut) {
+      // Down to the ground: the person's height and centre.
+      EXPECT_NEAR(tr.size.z(), 1.8, 0.06);
+      EXPECT_NEAR(tr.centre.z(), 0.9, 0.06);
+    } else {
+      EXPECT_LT(tr.size.z(), 0.7);
+      EXPECT_GT(tr.centre.z(), 1.4);
+    }
+  }
+  // The whole person in view later (the drone climbed): the same track, same height.
+  ObstacleTracker tracker;
+  tracker.update(0.0, inView(centre, size, eye), eye, map);
+  const uint32_t id = tracker.tracks()[0].id;
+  std::vector<Eigen::Vector3d> all;
+  visibleFaces(centre, size, eye, all);
+  tracker.update(0.1, all, eye, map);
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  EXPECT_EQ(tracker.tracks()[0].id, id);
+  EXPECT_NEAR(tracker.tracks()[0].centre.z(), 0.9, 0.06);
+}
+
+TEST(ObstacleTracker, OnlyATopAtTheEdgeOfTheViewIsTakenDownToTheGround)
+{
+  const Eigen::Vector3d eye(0.0, 0.0, 2.0);
+  const auto map = emptyFieldMap(eye);
+  ObstacleTracker tracker;
+  // A box flying at 2.2 m, 3 m away (bottom 1.9 m, well above the view's edge at 1.2 m),
+  // and a crate on the ground 8 m away (the view reaches the ground there): as they are.
+  std::vector<Eigen::Vector3d> pts = inView({3.0, -2.0, 2.2}, {0.6, 0.6, 0.6}, eye);
+  const auto crate = inView({8.0, 3.0, 0.3}, {0.6, 0.6, 0.6}, eye);
+  pts.insert(pts.end(), crate.begin(), crate.end());
+  tracker.update(0.0, pts, eye, map);
+  ASSERT_EQ(tracker.tracks().size(), 2u);
+  for (const auto & tr : tracker.tracks()) {EXPECT_NEAR(tr.size.z(), 0.6, 0.06);}
+}
+
+TEST(ObstacleTracker, AFloatingTrackIsNotTakenDownToTheGround)
+{
+  // A ball confirmed flying far away, then seen at the edge of the view up close (its bottom
+  // cut, as the drone sinks past it): it keeps its own height, not one down to the ground.
+  const Eigen::Vector3d eye(0.0, 0.0, 2.0);
+  const auto map = emptyFieldMap(eye);
+  ObstacleTracker tracker;
+  const Eigen::Vector3d size(0.6, 0.6, 0.6);
+  double t = 0.0;
+  for (int k = 0; k < 20; ++k, t += 0.1) {
+    tracker.update(t, inView({10.0, -1.5 + t, 2.2}, size, eye), eye, map);
+  }
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  ASSERT_TRUE(tracker.tracks()[0].floating);
+  const Eigen::Vector3d low_eye(0.0, 0.0, 4.7);  // high above: its bottom at the view's edge
+  for (int k = 0; k < 5; ++k, t += 0.1) {
+    const Eigen::Vector3d c(10.0, -1.5 + t, 2.2);
+    std::vector<Eigen::Vector3d> pts;
+    visibleFaces(c, size, eye, pts);
+    std::vector<Eigen::Vector3d> top;
+    for (const auto & p : pts) {
+      if (p.z() > 2.1) {top.push_back(p);}
+    }
+    tracker.update(t, top, low_eye, map);
+  }
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  EXPECT_LT(tracker.tracks()[0].size.z(), 0.7);
+  EXPECT_GT(tracker.tracks()[0].centre.z(), 1.8);
+}
+
+TEST(ObstacleTracker, AnObjectFoundFlyingAfterAllDropsTheHeightsTakenDownToTheGround)
+{
+  // First seen up close with its bottom at the edge of the view (taken down to the ground),
+  // then from afar with empty space under it: once floating, its box is its own.
+  const Eigen::Vector3d eye(0.0, 0.0, 2.0);
+  const auto map = emptyFieldMap(eye);
+  ObstacleTracker tracker;
+  const Eigen::Vector3d size(0.6, 0.6, 0.6);
+  // 2.5 m away the edge is at 1.33 m; a box from 1.3 to 1.9 m, its bottom cut there.
+  tracker.update(0.0, inView({2.75, 0.0, 1.6}, size, eye), eye, map);
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  EXPECT_GT(tracker.tracks()[0].size.z(), 1.5);
+  EXPECT_TRUE(tracker.tracks()[0].height_guessed);
+  // It flies away from the drone at 1 m/s: from about 3.8 m on, its bottom is above the
+  // view's edge, with empty space under it.
+  double t = 0.1;
+  for (int k = 0; k < 25; ++k, t += 0.1) {
+    tracker.update(t, inView({2.75 + 0.1 * (k + 1), 0.0, 1.6}, size, eye), eye, map);
+  }
+  ASSERT_EQ(tracker.tracks().size(), 1u);
+  EXPECT_FALSE(tracker.tracks()[0].height_guessed);
+  bool found = false;
+  for (const auto & tr : tracker.tracks()) {
+    if (!tr.floating) {continue;}
+    found = true;
+    EXPECT_LT(tr.size.z(), 0.7);
+    EXPECT_NEAR(tr.centre.z(), 1.6, 0.06);
+  }
+  EXPECT_TRUE(found);
 }
