@@ -59,6 +59,7 @@
 #include <cstdint>
 #include <deque>
 #include <memory>
+#include <optional>
 #include <utility>
 #include <vector>
 
@@ -87,6 +88,13 @@ struct TrackerOptions
   // be confirmed all over. 0: off.
   double coast_gate_growth{0.0};
   double max_gate{2.0};             // [m]
+  // Turn rate: a track's heading change is low-pass filtered over turn_filter_time while it
+  // is faster than turn_min_speed, up to turn_rate_limit. Out of view, it is looked for, and
+  // published, where its velocity predicts it and where its turn rate does (both: a person
+  // walking a circle, a cart taking a bend). turn_rate_limit 0: off.
+  double turn_rate_limit{1.0};      // [rad/s]
+  double turn_filter_time{1.0};     // [s]
+  double turn_min_speed{0.4};       // [m/s]
   double max_speed{6.0};            // [m/s] faster estimates are clamped
   double max_accel{4.0};            // [m/s^2] the velocity changes by this * dt at most
   double alpha{0.6};                // filter gain on the position
@@ -169,9 +177,16 @@ struct Track
   std::deque<std::pair<double, Eigen::AlignedBox3d>> trail;  // its boxes over trail_time
   std::deque<std::pair<double, Eigen::Vector3d>> extents;    // cluster extents over trail_time
 
+  // [rad/s] filtered rate of change of its heading (TrackerOptions::turn_rate_limit); the
+  // heading it had at the last update (valid while it was fast enough to have one).
+  double turn_rate{0.0};
+  std::optional<double> heading;
+
   Eigen::AlignedBox3d box() const {return {centre - 0.5 * size, centre + 0.5 * size};}
   // Box centre at time t: the last measured one moved on at the velocity (out of view).
   Eigen::Vector3d predicted(double t) const {return centre + velocity * std::max(0.0, t - last_time);}
+  // ... and moved on along the arc its turn rate gives (the same as predicted() without one).
+  Eigen::Vector3d predictedTurning(double t) const;
   Eigen::AlignedBox3d trailBox() const;
 };
 
@@ -198,8 +213,8 @@ struct PublishedObstacle
 // last_time: from where it was last seen to where its velocity predicts it (it may have
 // stopped or turned back: a ball near the end of its swing, under the drone and out of the
 // lidar's view, was published where it would have been had it flown on, and the drone came
-// back down onto it), grown horizontally by coast_growth * speed * time unseen per side.
-// A vertical speed under vertical_deadband is taken as 0: a few lidar rows (2 degrees
+// back down onto it), and to where its turn rate predicts it (Track::predictedTurning),
+// grown horizontally by coast_growth * speed * time unseen per side. A vertical speed under vertical_deadband is taken as 0: a few lidar rows (2 degrees
 // apart) across a flying object make up +-0.5 m/s as the drone climbs or sinks past it, and
 // its box swept along that reached down to the floor.
 PublishedObstacle publishedObstacle(
@@ -262,6 +277,8 @@ private:
   bool touchesStructure(const Cluster & c, const uav_nav_core::OccupancySnapshot * map) const;
   // Cluster c shows only part of track tr's height, and lies within it (partial_view_fraction).
   bool partialView(const Cluster & c, const Track & tr, const Eigen::Vector3d & sensor) const;
+  // Track::turn_rate and heading after a velocity update dt after the previous one.
+  void updateTurnRate(Track & tr, double dt) const;
   // What this scan says about the space under cluster c: +1 seen empty, -1 something under
   // it (or too low to fly under), 0 cannot tell (below the lidar's view).
   int emptyBelow(

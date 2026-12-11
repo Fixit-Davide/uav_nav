@@ -165,6 +165,12 @@ perception:
       # anew and confirmed all over (sim/bench debug runs). 0: off.
       coast_gate_growth: 0.5
       max_gate: 2.0                   # [m]
+      # Out of view, a moving track is looked for and published where its velocity predicts it
+      # and where its turn rate does: the heading change per second, filtered over
+      # turn_filter_time while faster than turn_min_speed, up to turn_rate_limit (0: off).
+      turn_rate_limit: 1.0            # [rad/s]
+      turn_filter_time: 1.0           # [s]
+      turn_min_speed: 0.4             # [m/s]
       confirm_hits: 4                 # scans before a track can be called moving
       min_speed: 0.3                  # [m/s]
       min_displacement: 0.5           # [m] from where it was first seen

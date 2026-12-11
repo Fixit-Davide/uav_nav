@@ -48,6 +48,9 @@ PerceptionNode::PerceptionNode(const rclcpp::NodeOptions & options)
   declare_parameter<double>("tracker.gate", d.gate);
   declare_parameter<double>("tracker.coast_gate_growth", d.coast_gate_growth);
   declare_parameter<double>("tracker.max_gate", d.max_gate);
+  declare_parameter<double>("tracker.turn_rate_limit", d.turn_rate_limit);
+  declare_parameter<double>("tracker.turn_filter_time", d.turn_filter_time);
+  declare_parameter<double>("tracker.turn_min_speed", d.turn_min_speed);
   declare_parameter<double>("tracker.max_speed", d.max_speed);
   declare_parameter<double>("tracker.alpha", d.alpha);
   declare_parameter<double>("tracker.beta", d.beta);
@@ -120,6 +123,9 @@ PerceptionNode::CallbackReturn PerceptionNode::on_configure(const rclcpp_lifecyc
   o.gate = get_parameter("tracker.gate").as_double();
   o.coast_gate_growth = std::max(0.0, get_parameter("tracker.coast_gate_growth").as_double());
   o.max_gate = get_parameter("tracker.max_gate").as_double();
+  o.turn_rate_limit = std::max(0.0, get_parameter("tracker.turn_rate_limit").as_double());
+  o.turn_filter_time = get_parameter("tracker.turn_filter_time").as_double();
+  o.turn_min_speed = get_parameter("tracker.turn_min_speed").as_double();
   o.max_speed = get_parameter("tracker.max_speed").as_double();
   o.alpha = get_parameter("tracker.alpha").as_double();
   o.beta = get_parameter("tracker.beta").as_double();

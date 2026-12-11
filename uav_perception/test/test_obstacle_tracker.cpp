@@ -842,3 +842,59 @@ TEST(ObstacleTracker, EachScanUsesItsOwnSensorsViewEdge)
   ASSERT_EQ(by_camera.tracks().size(), 1u);
   EXPECT_LT(by_camera.tracks()[0].size.z(), 0.6);  // its bottom is in the camera's view
 }
+
+TEST(ObstacleTracker, ATurningTrackIsPredictedAlongItsArc)
+{
+  uav_perception::Track tr;
+  tr.centre = {0.0, 0.0, 1.0};
+  tr.velocity = {1.0, 0.0, 0.0};
+  tr.last_time = 0.0;
+  // No turn rate: the straight prediction.
+  EXPECT_LT((tr.predictedTurning(2.0) - Eigen::Vector3d(2.0, 0.0, 1.0)).norm(), 1e-12);
+  // pi/2 rad/s at 1 m/s: a circle of radius 2/pi; after 1 s a quarter of it.
+  tr.turn_rate = M_PI / 2.0;
+  const double r = 2.0 / M_PI;
+  EXPECT_LT((tr.predictedTurning(1.0) - Eigen::Vector3d(r, r, 1.0)).norm(), 1e-9);
+  // Published out of view: the box covers both the straight and the turning prediction.
+  tr.size = {0.5, 0.5, 1.7};
+  const auto p = uav_perception::publishedObstacle(tr, 1.0, 0.0, 0.5);
+  const Eigen::AlignedBox3d box(p.centre - 0.5 * p.size, p.centre + 0.5 * p.size);
+  EXPECT_TRUE(box.contains(Eigen::Vector3d(1.0, 0.0, 1.0)));
+  EXPECT_TRUE(box.contains(Eigen::Vector3d(r, r, 1.0)));
+}
+
+TEST(ObstacleTracker, AWalkerOnACircleGetsItsTurnRate)
+{
+  // A walker on a 3 m circle at 1 m/s (1/3 rad/s) around (6, 0), seen for 6 s, then unseen
+  // for 1.8 s (within coast_time), then seen again: the track learnt the turn, and it is the
+  // same track, published out of view over where the walker went.
+  const Eigen::Vector3d eye(0.0, 0.0, 2.0);
+  const auto map = emptyFieldMap(eye);
+  ObstacleTracker tracker;
+  const double R = 3.0, w = 1.0 / 3.0;
+  auto at = [&](double t) {
+      return Eigen::Vector3d(
+        6.0 + R * std::cos(-M_PI / 2 + w * t), R * std::sin(-M_PI / 2 + w * t), 0.95);
+    };
+  double t = 0.0;
+  for (; t < 6.0; t += 0.1) {
+    std::vector<Eigen::Vector3d> pts;
+    visibleFaces(at(t), {0.5, 0.5, 1.7}, eye, pts);
+    tracker.update(t, pts, eye, map);
+  }
+  ASSERT_EQ(tracker.moving().size(), 1u);
+  EXPECT_NEAR(tracker.moving()[0].turn_rate, w, 0.12);
+  const uint32_t id = tracker.moving()[0].id;
+  for (; t < 7.8; t += 0.1) {tracker.update(t, {}, eye, map);}
+  // Out of view: the published box covers where the walker is now.
+  const auto p = uav_perception::publishedObstacle(tracker.moving()[0], t, 0.0, 0.5);
+  const Eigen::AlignedBox3d box(p.centre - 0.5 * p.size, p.centre + 0.5 * p.size);
+  Eigen::Vector3d now = at(t);
+  now.z() = p.centre.z();
+  EXPECT_TRUE(box.contains(now));
+  std::vector<Eigen::Vector3d> pts;
+  visibleFaces(at(t), {0.5, 0.5, 1.7}, eye, pts);
+  tracker.update(t, pts, eye, map);
+  ASSERT_EQ(tracker.moving().size(), 1u);
+  EXPECT_EQ(tracker.moving()[0].id, id);
+}

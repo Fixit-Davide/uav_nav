@@ -71,6 +71,15 @@ wraps it.
   its box + 0.5 m that touches nothing in the lagged map (not a post or a wall end). A
   person who turned or stopped while unseen keeps their track, instead of starting a new one
   that must be confirmed moving all over again.
+- **Turning out of view:** each moving track keeps a turn rate, the change of its heading per
+  second filtered over `turn_filter_time` (1 s) while it is faster than `turn_min_speed`
+  (0.4 m/s), up to `turn_rate_limit` (1 rad/s). Out of view it is looked for (the gate) and
+  published from where it was last seen to both where its velocity predicts it and where its
+  turn rate does, along the arc. Offline on the debug runs' lidar tracks against the movers'
+  true paths, that box held the circle walkers 90 % of the time 3 s after they were last seen
+  (81 % with the velocity alone) for 15 % more area, and the walkers going back and forth
+  78 % (77 %) for 7 % more. A turn-rate prediction alone was worse on those: their speed
+  swings, and the tracker's heading is noisy (1.45 m off at 3 s against 1.35 m).
 - **Out of view:** a moving track is kept for `coast_time` (2 s) after it was last seen, at
   the position its velocity predicts, and for `hidden_coast_time` (8 s) while that position
   is in the blind zone below the lidar's view (`fov_down`, 15°): a person close under the
