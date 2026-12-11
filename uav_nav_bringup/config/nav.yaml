@@ -183,6 +183,11 @@ perception:
       floating_clearance: 1.0         # [m]
       view_margin: 0.3                # [m]
       floating_confirm: 3
+      # A cluster whose bottom is within view_margin of the lower edge of the lidar's view,
+      # above the ground, is the top of something that goes on below the view: its box
+      # reaches down to ground_z (not for floating tracks), so a track born from a person's
+      # top has the person's height and centre. The first view not cut there replaces it.
+      cut_to_ground: true
     # Scans taken while the sensor turns or climbs faster than this do not count towards
     # calling a track moving: the pose, and so where the scan lands in the map, is least sure.
     steady:

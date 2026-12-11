@@ -65,6 +65,7 @@ PerceptionNode::PerceptionNode(const rclcpp::NodeOptions & options)
   declare_parameter<double>("tracker.ground_z", d.ground_z);
   declare_parameter<double>("tracker.floating_clearance", d.floating_clearance);
   declare_parameter<double>("tracker.view_margin", d.view_margin);
+  declare_parameter<bool>("tracker.cut_to_ground", d.cut_to_ground);
   declare_parameter<int>("tracker.floating_confirm", d.floating_confirm);
   // A tracker of its own on the extra clouds (the front depth camera): the tracker.* options,
   // with the camera's lower field-of-view edge, on every stride-th pixel.
@@ -129,6 +130,7 @@ PerceptionNode::CallbackReturn PerceptionNode::on_configure(const rclcpp_lifecyc
   o.ground_z = get_parameter("tracker.ground_z").as_double();
   o.floating_clearance = get_parameter("tracker.floating_clearance").as_double();
   o.view_margin = get_parameter("tracker.view_margin").as_double();
+  o.cut_to_ground = get_parameter("tracker.cut_to_ground").as_bool();
   o.floating_confirm = static_cast<int>(get_parameter("tracker.floating_confirm").as_int());
   if (!(o.cluster_resolution > 0.0) || !(o.gate > 0.0) || !(o.alpha > 0.0 && o.alpha <= 1.0) ||
     !(o.beta >= 0.0))

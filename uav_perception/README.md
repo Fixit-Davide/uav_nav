@@ -54,6 +54,18 @@ wraps it.
   track sideways only: position and velocity, not its height or size. The track is then not
   coasting, so it is not dropped after `coast_time` while only its top is seen. The velocity
   changes by `max_accel` (4 m/s²) × dt at most per scan.
+- **Tops cut by the view:** a cluster whose bottom is within `view_margin` (0.3 m) of the
+  lidar's lower edge, above the ground, is the top of something that goes on below the
+  view: its box reaches down to `ground_z` (`cut_to_ground`), as the planner and the
+  controller take a non-floating object's box anyway. A track born from a person's top (the
+  person came close before it was seen) then has the person's height and centre, not the
+  top's. In one set of 12 close-range debug runs, 14 % of the close samples not counted as
+  tracked had a box on the object horizontally but more than 1 m off its centre (none in
+  two other sets); and a later full view lies 0.5 m or more below such a top's centre, half
+  of the 1 m gate. The height is marked as a guess: the first view not cut at
+  the edge replaces it, and is not a partial view however small (a ball first seen from
+  close by). Floating tracks are never taken down, and a track found floating drops the
+  heights taken down before.
 - **Found again:** the gate of a moving track grows by `coast_gate_growth` (0.5) × its speed
   × the time since it was last updated, up to `max_gate` (2 m), for a cluster no wider than
   its box + 0.5 m that touches nothing in the lagged map (not a post or a wall end). A
