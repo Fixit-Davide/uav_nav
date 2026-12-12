@@ -104,10 +104,11 @@ wraps it.
   (1.2 MB per frame, four times the image) to this node, which passed it all on to the map.
   `bringup.launch.py depth_in_perception:=false` brings that back; a cloud in
   `topics.extra_clouds` is taken as it is.
-- **Depth camera** (`camera_tracking.*`): every `camera_tracking.stride`-th pixel of the
+- **Depth camera** (`camera_tracking.*`, off in `nav.yaml`: the simulated lidar under the
+  frame sees all that close in; on, with a narrower lidar): every `camera_tracking.stride`-th pixel of the
   image (4: about 4800 of the 320×240 points, near the lidar's count) goes into the same
   tracker as the lidar's scans, with the camera's lower view edge
-  (`camera_tracking.fov_down`, 0.567 rad) for that scan in place of the lidar's
+  (`camera_tracking.fov_down`) for that scan in place of the lidar's
   (`ScanSource`). The camera sees what is close in front and below the lidar's view, which
   the lidar tracks only predict; an object both sensors see is one track, kept up to date by
   either. The camera's scans start and update tracks but drop none: it looks forward only,
@@ -189,11 +190,11 @@ camera-only ones went out.
 
 ## Known issues
 
-- **Below the lidar:** the 16-channel lidar sees ±15°. In front, the depth camera maps and
-  tracks what is below that; to the sides and behind, a person closer than about 2 m is below the lidar's
-  view; their track coasts on its last velocity while predicted there (8 s at most). A
-  person who turns while hidden is where the prediction is not. Fly higher than the people
-  around, or with a wider sensor.
+- **Below the lidar:** the simulated lidar sees 52° down (a Mid-360 upside down under the
+  frame), so a person stays in its view right up to the drone. With a narrower lidar (a
+  16-channel ±15° one 2.3 m up: a person closer than about 2 m is under it), set
+  `tracker.fov_down` to its lower edge: a track whose object is under the view coasts on
+  its last velocity while predicted there (`hidden_coast_time`, 8 s at most).
 - **Close passes:** a walker crossing the drone's way still came within 0.28 m once in
   `mixed_field`.
 - **Large moving objects** (a turning bar, a sliding door) are wider than 2.5 m and are

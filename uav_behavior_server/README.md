@@ -32,7 +32,7 @@ only node that commands the vehicle. One behaviour runs at a time; each first wa
   `climb.require_seen` (on), that the lidar has seen, stopping below the first box that is
   not; then hover `dwell_time` so the lidar maps what is now in view (the top of the wall,
   what lies behind it). Fails with `NO_SPACE` below `climb.min_height` (0.3 m) of room. The
-  16-channel lidar sees ±15°, so the column right above the drone was only seen from a few
+  lidar sees only 7° up, so the column right above the drone was only seen from several
   metres back: the climb stops where that view ended. On success the tree may plan up to
   `bounds.ceiling` (6.5 m) for the rest of that goal.
 - **Back up:** fly back up to `distance` along the way the vehicle came. The server records

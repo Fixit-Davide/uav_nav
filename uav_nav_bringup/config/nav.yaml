@@ -98,12 +98,12 @@ map_server:
     no_return:
       range: 10.0
       horizontal_fov: [-3.14159, 3.14159]   # sim/models/x500_lidar_3d/model.sdf
-      vertical_fov: [-0.2618, 0.2618]
+      vertical_fov: [-0.9076, 0.1222]
       max_error: 0.035
       # Rows of the lidar's cloud (channels); other clouds on topics.cloud are not checked.
       # With perception the depth camera's cloud comes on the same topic (static_points),
       # failed the check and logged "Not clearing along rays without a return". 0: any.
-      channels: 16
+      channels: 32
     republish_period: 1.0             # [s] republish the map when it did not change
     updates:
       keyframe_period: 5.0            # [s] whole map on voxel_map_updates (late joiners, bags)
@@ -180,7 +180,7 @@ perception:
       max_missed_time: 1.0            # [s] a track not seen for this long is dropped,
       coast_time: 2.0                 # [s] a moving one after this long (kept where it should be),
       hidden_coast_time: 8.0          # [s] or this long while that is below the lidar's view:
-      fov_down: 0.2618                # [rad] (15 deg, the x500_lidar_3d lidar) a person close
+      fov_down: 0.9076                # [rad] (52 deg, the x500_lidar_3d lidar) a person close
                                       # under the drone
       partial_view_fraction: 0.5      # a view of less of its height (its top) moves it sideways only
       max_accel: 4.0                  # [m/s^2] the velocity estimate changes this fast at most
@@ -204,14 +204,20 @@ perception:
     steady:
       max_turn_rate: 0.6              # [rad/s]
       max_vertical_speed: 0.8         # [m/s]
-    # The depth camera's points go into the lidar's tracker too: what is close in front and
-    # below the lidar's view (a person walking up under the drone). An object both sensors see
+    # The depth camera's points go into the lidar's tracker too: what is ahead and above the
+    # lidar's view (a ball flying in over it). An object both sensors see
     # is one track; the camera's scans start and update tracks but drop none (it looks forward
     # only: an object beside the drone is not gone because the camera does not see it).
+    # Off: the lidar under the frame sees 52 deg down all round, so the camera added no view
+    # of its own to the tracker; off, the near misses in the close-encounter suite went 13 ->
+    # 6 and its tour 193 -> 169 s (32 runs each, sim/bench). Turn it on with a lidar that
+    # misses what is close in front (a 16-channel +-15 deg one), with fov_down 0.567 for a
+    # camera pitched 20 deg down. The camera's cloud still goes to the map either way.
     camera_tracking:
-      enabled: true
+      enabled: false
       stride: 4                       # every 4th pixel of every 4th row of the image (~4800)
-      fov_down: 0.567                 # [rad] lower edge of the camera's view (65 deg vertical)
+      fov_down: 0.218                 # [rad] lower edge of the camera's view (65 deg vertical,
+                                      # pitched 20 deg up: 12.5 deg down)
 
 # Two levels: a global route over the whole planning volume, then the local planner plans the
 # flyable path along its first local.horizon metres, inside a window around that part of it.
@@ -229,9 +235,10 @@ planner_server:
       # the route was blocked again with every scan that mapped it higher. 0: off.
       over_seen_fraction: 0.6
       # ... unless the way around is this many times as long or more: from between a maze's
-      # 5 m walls the lidar never sees their tops, and going round took 100 s more or timed
-      # out (obstacle_course, sim/bench). 0: never over an unseen top.
-      unseen_over_detour: 2.0
+      # 5 m walls the lidar (7 deg up at most) never sees their tops, and going round took
+      # 100 s more or timed out (obstacle_course, sim/bench); the refused ones were 1.45-1.96
+      # times as long around. 0: never over an unseen top.
+      unseen_over_detour: 1.4
     route_reuse:                      # keep the last A* route while it is still free
       enabled: true                   # and the goal is the same: no A* on every segment
       max_deviation: 2.0              # [m] ... and the start is at most this far from it
@@ -490,7 +497,7 @@ behavior_server:
     climb:
       step: 0.1                       # [m]
       min_height: 0.3                 # [m] less room above than this: the climb fails
-      # Climb only through space the lidar has seen. The 16-channel lidar sees +-15 deg: the
+      # Climb only through space the lidar has seen. The lidar sees 7 deg up at most: the
       # column right above the vehicle was seen only from a few metres away, so the climb
       # stops where that view ended. false: through any free space (unseen counts as free).
       require_seen: true
