@@ -218,7 +218,9 @@ $B/summarize.py /tmp/bench/main /tmp/bench/other    # one column per configurati
   default 0) with a copy of PARAMS that hovers at each goal; results are appended to
   `OUT/results.jsonl`, each run's logs and a 10 Hz-plus trace are kept in OUT.
 - `run_one.sh SLOT OUT WORLD PARAMS TAG`: one run (PX4 and Gazebo headless, the stack, the
-  tour flown by bench.py, everything stopped again). A run whose stack died, or is stuck,
+  tour flown by bench.py, everything stopped again). PX4 starts from fresh parameters each
+  time (the slot's `parameters.bson` is deleted: a value one run set stayed for the next run
+  of the slot). A run whose stack died, or is stuck,
   ends at once rather than flying out every leg's timeout. Stuck (`stuck.py`, checked every
   5 s) means the planner has not answered a plan request for 30 s, or the stack has logged
   nothing for 60 s. The run then counts as a failed tour (`"stuck"` in its result line
