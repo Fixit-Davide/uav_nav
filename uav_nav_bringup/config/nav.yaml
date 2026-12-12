@@ -208,8 +208,13 @@ perception:
     # lidar's view (a ball flying in over it). An object both sensors see
     # is one track; the camera's scans start and update tracks but drop none (it looks forward
     # only: an object beside the drone is not gone because the camera does not see it).
+    # Off: the lidar under the frame sees 52 deg down all round, so the camera added no view
+    # of its own to the tracker; off, the near misses in the close-encounter suite went 13 ->
+    # 6 and its tour 193 -> 169 s (32 runs each, sim/bench). Turn it on with a lidar that
+    # misses what is close in front (a 16-channel +-15 deg one), with fov_down 0.567 for a
+    # camera pitched 20 deg down. The camera's cloud still goes to the map either way.
     camera_tracking:
-      enabled: true
+      enabled: false
       stride: 4                       # every 4th pixel of every 4th row of the image (~4800)
       fov_down: 0.218                 # [rad] lower edge of the camera's view (65 deg vertical,
                                       # pitched 20 deg up: 12.5 deg down)
