@@ -126,6 +126,13 @@ struct TrackerOptions
   double floating_clearance{1.0};   // [m] a floating object's bottom is this far above ground_z
   double view_margin{0.3};          // [m] ... and above the lower edge of the lidar's view
   int floating_confirm{3};          // scans in a row with nothing under it
+  // A floating track (see above) no larger than floating_max_size (both horizontal extents)
+  // that has travelled floating_min_displacement from where it was first seen at min_speed or
+  // more votes moving without the free-space and structure tests: its own earlier passes,
+  // mapped before it was called moving, fail those (a ball swinging back and forth through
+  // the same space), and nothing static drifts that far. 0: off.
+  double floating_min_displacement{1.5};  // [m]
+  double floating_max_size{1.2};          // [m]
 };
 
 // Which sensor a scan comes from, for one tracker fed by several (the lidar and the depth

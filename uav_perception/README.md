@@ -142,6 +142,16 @@ ground for that scan: the dodge then took the ball for something it could only g
 Floating boxes keep their own height, so the planner may route under them, with the usual
 margins.
 
+**A floating object that travels far is moving.** A floating track that has moved at least
+`floating_min_displacement` (1.5 m) from where it was first seen, at `min_speed` or more, and
+is no larger than `floating_max_size` (1.2 m) across, votes moving without the free-space and
+structure tests. A ball swinging back and forth through the same space was mapped as static
+until it was called moving. Its later passes then ran through its own trail, which failed
+both tests, so it was never tracked again. In the dynamic worlds of `sim/bench`, close balls
+had no box in 622 of 1128 close samples, and every ball contact happened while the ball was
+untracked. Nothing static drifts 1.5 m, and a wall is not floating (its lower part is in view
+under it). People and other objects on the ground still need the free-space test.
+
 In `mixed_field`, crossing the line of the flying ball (0.7 m across, at 2.2 m) with goals at
 1.2 m, one SITL run each: with its box a column to the ground the leg took 52 s, 30 blocked
 paths, and the closest pass to the ball was 0.25 m; with the flag (278 of the 298 messages

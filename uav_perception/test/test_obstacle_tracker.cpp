@@ -637,6 +637,39 @@ std::vector<Eigen::Vector3d> inView(
   return kept;
 }
 
+// An object moving 1 m/s along y at x = 10 m (from y = -2.5) through space its own earlier
+// passes left in the map (occupied, as before it was called moving): whether the tracker calls
+// it moving after 4 s. `speed` 0: it stays where it is.
+bool movingThroughItsOwnTrail(
+  const Eigen::Vector3d & size, double centre_z, double speed, const TrackerOptions & options = {})
+{
+  const Eigen::Vector3d eye(0.0, 0.0, 2.0);
+  uav_nav_core::MapOptions opt;
+  opt.min_z = -10.0;
+  uav_nav_core::OccupancyMap map(opt);
+  std::vector<Eigen::Vector3d> far, trail;
+  for (int i = 0; i < 1500; ++i) {
+    const double az = 2.0 * M_PI * i / 1500.0;
+    for (double el = -0.6; el <= 0.1; el += 0.025) {
+      far.push_back(eye + 25.0 * Eigen::Vector3d(std::cos(az) * std::cos(el), std::sin(az) * std::cos(el), std::sin(el)));
+    }
+  }
+  map.insert(far, eye);
+  // Its earlier pass over the whole way, mapped.
+  for (double y = -2.5; y <= 2.5; y += 0.1) {visibleFaces({10.0, y, centre_z}, size, eye, trail);}
+  map.insert(trail, eye);
+  const auto snapshot = map.snapshot();
+  ObstacleTracker tracker(options);
+  std::vector<Eigen::Vector3d> pts;
+  for (int k = 0; k < 40; ++k) {
+    const double t = 0.1 * k;
+    pts.clear();
+    visibleFaces({10.0, -2.5 + speed * t, centre_z}, size, eye, pts);
+    tracker.update(t, pts, eye, snapshot);
+  }
+  return !tracker.moving().empty();
+}
+
 }  // namespace
 
 TEST(ObstacleTracker, ATrackBornFromATopCutByTheViewHasTheObjectsHeight)
@@ -897,4 +930,22 @@ TEST(ObstacleTracker, AWalkerOnACircleGetsItsTurnRate)
   tracker.update(t, pts, eye, map);
   ASSERT_EQ(tracker.moving().size(), 1u);
   EXPECT_EQ(tracker.moving()[0].id, id);
+}
+
+TEST(ObstacleTracker, AFlyingObjectInItsOwnTrailIsMovingOnceItHasTravelled)
+{
+  // A ball swinging back and forth through the same space: its earlier passes, mapped before
+  // it was called moving, fail the free-space and structure tests every time.
+  const Eigen::Vector3d ball(0.6, 0.6, 0.6);
+  TrackerOptions off;
+  off.floating_min_displacement = 0.0;
+  EXPECT_FALSE(movingThroughItsOwnTrail(ball, 2.2, 1.0, off));
+  // Floating, ball-sized, travelled 1.5 m: moving all the same.
+  EXPECT_TRUE(movingThroughItsOwnTrail(ball, 2.2, 1.0));
+  // The same ball hanging where it is: not moving.
+  EXPECT_FALSE(movingThroughItsOwnTrail(ball, 2.2, 0.0));
+  // A person walking (from the ground up, not floating) still needs the free-space test.
+  EXPECT_FALSE(movingThroughItsOwnTrail({0.5, 0.5, 1.6}, 1.1, 1.0));
+  // Larger than floating_max_size: not by this rule either.
+  EXPECT_FALSE(movingThroughItsOwnTrail({1.6, 1.6, 0.6}, 2.2, 1.0));
 }
