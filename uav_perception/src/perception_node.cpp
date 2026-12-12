@@ -31,6 +31,8 @@ PerceptionNode::PerceptionNode(const rclcpp::NodeOptions & options)
   declare_parameter<std::string>("depth_camera.image", "");
   declare_parameter<std::string>("depth_camera.info", "");
   declare_parameter<int>("depth_camera.stride", 2);
+  // That cloud is published here too, for RViz, only while something subscribes. Empty: never.
+  declare_parameter<std::string>("depth_camera.cloud", "");
   declare_parameter<std::string>("topics.obstacles", "dynamic_obstacles");
   declare_parameter<std::string>("topics.map", "voxel_map");
   declare_parameter<std::string>("topics.map_updates", "voxel_map_updates");
@@ -102,6 +104,7 @@ PerceptionNode::CallbackReturn PerceptionNode::on_configure(const rclcpp_lifecyc
   depth_image_topic_ = get_parameter("depth_camera.image").as_string();
   depth_info_topic_ = get_parameter("depth_camera.info").as_string();
   depth_stride_ = static_cast<int>(std::max<int64_t>(1, get_parameter("depth_camera.stride").as_int()));
+  depth_cloud_topic_ = get_parameter("depth_camera.cloud").as_string();
   if (!depth_image_topic_.empty() && depth_info_topic_.empty()) {
     RCLCPP_ERROR(get_logger(), "depth_camera.image needs depth_camera.info");
     return CallbackReturn::FAILURE;
@@ -172,6 +175,10 @@ PerceptionNode::CallbackReturn PerceptionNode::on_configure(const rclcpp_lifecyc
   static_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(static_topic_, rclcpp::SensorDataQoS());
   obstacles_pub_ = create_publisher<uav_nav_msgs::msg::DynamicObstacleArray>(obstacles_topic_, rclcpp::QoS(5));
   marker_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>("~/markers", rclcpp::QoS(1));
+  if (!depth_image_topic_.empty() && !depth_cloud_topic_.empty()) {
+    depth_cloud_pub_ = create_publisher<sensor_msgs::msg::PointCloud2>(
+      depth_cloud_topic_, rclcpp::SensorDataQoS());
+  }
   // Its waitForTransform (the message filters') cannot throw when the buffer is cleared
   // by a jump back in sim time.
   tf_buffer_ = std::make_shared<uav_nav_core::TfBuffer>(
@@ -201,6 +208,7 @@ PerceptionNode::CallbackReturn PerceptionNode::on_activate(const rclcpp_lifecycl
   static_pub_->on_activate();
   obstacles_pub_->on_activate();
   marker_pub_->on_activate();
+  if (depth_cloud_pub_) {depth_cloud_pub_->on_activate();}
   map_sub_ = std::make_unique<uav_nav_core::MapSubscription>(
     *this, map_source_, map_topic_, map_updates_topic_,
     [this](std::shared_ptr<const uav_nav_core::VoxelMap> m) {
@@ -257,6 +265,7 @@ PerceptionNode::CallbackReturn PerceptionNode::on_deactivate(const rclcpp_lifecy
   static_pub_->on_deactivate();
   obstacles_pub_->on_deactivate();
   marker_pub_->on_deactivate();
+  if (depth_cloud_pub_) {depth_cloud_pub_->on_deactivate();}
   std::lock_guard<std::mutex> lock(scan_mutex_);
   if (tracker_) {tracker_->reset();}
   lidar_pose_ = camera_pose_ = SensorPose();
@@ -271,6 +280,7 @@ PerceptionNode::CallbackReturn PerceptionNode::on_cleanup(const rclcpp_lifecycle
   static_pub_.reset();
   obstacles_pub_.reset();
   marker_pub_.reset();
+  depth_cloud_pub_.reset();
   std::lock_guard<std::mutex> lock(scan_mutex_);
   tracker_.reset();
   map_.reset();
@@ -347,6 +357,11 @@ void PerceptionNode::depthImageCallback(const sensor_msgs::msg::Image::ConstShar
     return;
   }
   ++depth_images_;
+  if (depth_cloud_pub_ && depth_cloud_pub_->is_activated() &&
+    depth_cloud_pub_->get_subscription_count() > 0)
+  {
+    depth_cloud_pub_->publish(depth_cloud_);
+  }
   // camera_tracking.stride counts the image's pixels; this cloud has every depth stride-th.
   processExtraCloud(depth_cloud_, std::max(1, camera_stride_ / depth_stride_));
 }
