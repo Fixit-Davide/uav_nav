@@ -1,7 +1,8 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!--
   PX4 x500 + a 3D lidar (Livox Mid-360-like, mounted upside down under the frame) + a front
-  depth camera (RealSense D435-like), for the UAV navigation servers.
+  depth camera (RealSense D435-like), for the UAV navigation servers, + a downward
+  time-of-flight rangefinder for PX4's height estimate.
   - Lidar: gz topic /lidar/points (gz.msgs.PointCloudPacked), frame_id "lidar_link", 0.10 m
     under base_link, 360 deg around, 52 deg down to 7 deg up in 32 rows (the Mid-360's -7 to
     +52 deg, upside down; its non-repeating pattern as fixed rows): a 1.8 m person stays in
@@ -117,6 +118,64 @@
     <joint name="depth_camera_joint" type="fixed">
       <parent>base_link</parent>
       <child>depth_camera_link</child>
+    </joint>
+
+    <!-- A downward time-of-flight rangefinder for the height over the ground (TFmini Plus-like:
+         0.1-12 m, 1 cm resolution, 2 cm noise, at 50 Hz), 0.06 m under base_link at its
+         centre. PX4's Gazebo bridge reads the link named lidar_sensor_link, sees from its
+         pose that it faces down, and publishes it as distance_sensor (ROTATION_DOWNWARD_FACING)
+         for EKF2 (EKF2_RNG_*: config/px4/uav_nav_params.txt). The beam is the link's x
+         axis, turned to point down. -->
+    <link name="lidar_sensor_link">
+      <pose relative_to="base_link">0 0 -0.06 0 1.5708 0</pose>
+      <inertial>
+        <mass>0.005</mass>
+        <inertia>
+          <ixx>1e-6</ixx><iyy>1e-6</iyy><izz>1e-6</izz>
+          <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz>
+        </inertia>
+      </inertial>
+      <visual name="tof_visual">
+        <geometry><box><size>0.02 0.035 0.035</size></box></geometry>
+        <material><diffuse>0.15 0.15 0.15 1</diffuse></material>
+      </visual>
+      <sensor name="lidar" type="gpu_lidar">
+        <frame_id>lidar_sensor_link</frame_id>
+        <update_rate>50</update_rate>
+        <always_on>true</always_on>
+        <visualize>false</visualize>
+        <lidar>
+          <scan>
+            <horizontal>
+              <samples>1</samples>
+              <resolution>1</resolution>
+              <min_angle>0</min_angle>
+              <max_angle>0</max_angle>
+            </horizontal>
+            <vertical>
+              <samples>1</samples>
+              <resolution>1</resolution>
+              <min_angle>0</min_angle>
+              <max_angle>0</max_angle>
+            </vertical>
+          </scan>
+          <range>
+            <min>0.1</min>
+            <max>12.0</max>
+            <resolution>0.01</resolution>
+          </range>
+          <noise>
+            <type>gaussian</type>
+            <mean>0.0</mean>
+            <stddev>0.02</stddev>
+          </noise>
+        </lidar>
+      </sensor>
+    </link>
+
+    <joint name="tof_joint" type="fixed">
+      <parent>base_link</parent>
+      <child>lidar_sensor_link</child>
     </joint>
 
     <!-- The true pose, for the benchmark only (sim/bench/bench.py): not on PX4's
