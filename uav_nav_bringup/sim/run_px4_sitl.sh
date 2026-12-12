@@ -9,7 +9,9 @@
 # Env overrides: PX4_DIR (default ~/PX4-Autopilot), PX4_GZ_WORLD (default walls; also any
 # world in ./worlds, e.g. obstacle_course),
 # HEADLESS=1 (no Gazebo GUI), PX4_PARAMS (default ../config/px4/uav_nav_params.txt, "" for
-# none), plus any other PX4_* / PX4_GZ_* variable (PX4_PARAM_<NAME>=<value> sets a parameter
+# none; several files separated by ':', applied in order), GPS_DENIED=1 (no simulated GPS,
+# and ../config/px4/gps_denied_params.txt after PX4_PARAMS: run the stack with
+# localization:=true), plus any other PX4_* / PX4_GZ_* variable (PX4_PARAM_<NAME>=<value> sets a parameter
 # and wins over the file).
 # Needs ROS 2 sourced (vendored Gazebo libraries) and rmw_zenohd running. Arguments go to
 # the px4 binary: pass -d (no pxh shell) when stdin is not a terminal, e.g. under nohup,
@@ -41,6 +43,10 @@ done
 # The stack's PX4 parameters (the same file a real vehicle loads as /etc/extras.txt), passed
 # the SITL way: PX4_PARAM_<NAME> environment variables, which PX4's rcS applies at boot.
 PARAMS=${PX4_PARAMS-$HERE/../config/px4/uav_nav_params.txt}
+if [ "${GPS_DENIED:-0}" = 1 ]; then
+  PARAMS="${PARAMS:+$PARAMS:}$HERE/../config/px4/gps_denied_params.txt"
+  export PX4_PARAM_SIM_GZ_EN_GPS="${PX4_PARAM_SIM_GZ_EN_GPS:-0}"
+fi
 # SITL only: headless there is no ground station to lose (unless set by hand).
 export PX4_PARAM_NAV_DLL_ACT="${PX4_PARAM_NAV_DLL_ACT:-0}"
 # SITL only: horizontal velocity loop of the simulated x500 (PX4 defaults 1.8 and 0.4). With
@@ -49,13 +55,20 @@ export PX4_PARAM_NAV_DLL_ACT="${PX4_PARAM_NAV_DLL_ACT:-0}"
 # needs its own tuning (README of uav_controllers); set them to the defaults to compare.
 export PX4_PARAM_MPC_XY_VEL_P_ACC="${PX4_PARAM_MPC_XY_VEL_P_ACC:-3.0}"
 export PX4_PARAM_MPC_XY_VEL_I_ACC="${PX4_PARAM_MPC_XY_VEL_I_ACC:-0.1}"
-if [ -n "$PARAMS" ]; then
+# A later file's value wins over an earlier one's; a PX4_PARAM_ variable set by hand over both.
+declare -A from_files=()
+IFS=: read -ra param_files <<< "$PARAMS"
+for f in "${param_files[@]}"; do
+  [ -n "$f" ] || continue
   while read -r cmd sub name value _; do
     [ "$cmd" = param ] && [ "$sub" = set-default ] || continue
     var="PX4_PARAM_$name"
-    [ -z "${!var+x}" ] && export "$var=$value"
-  done < "$PARAMS"
-fi
+    if [ -z "${!var+x}" ] || [ -n "${from_files[$var]:-}" ]; then
+      export "$var=$value"
+      from_files[$var]=1
+    fi
+  done < "$f"
+done
 
 cd "$BUILD/src/modules/simulation/gz_bridge"
 exec env \

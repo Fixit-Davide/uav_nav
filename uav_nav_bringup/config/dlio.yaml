@@ -1,0 +1,74 @@
+# DLIO (direct_lidar_inertial_odometry: lidar-inertial odometry) for this drone, for flight
+# without GPS (bringup.launch.py localization:=true). Its IMU is PX4's, out of
+# uav_localization's px4_vision_bridge; its pose goes back to PX4 through the same bridge.
+# Upstream's defaults (cfg/dlio.yaml, cfg/params.yaml) except where noted.
+/**:
+  ros__parameters:
+    version: 1.1.1
+    adaptive: true
+    # No status screen after every scan (it filled the stack's log); keep 3000 poses (5 min)
+    # in the published path.
+    print_status: false
+    max_path_length: 3000
+
+    # Its own frames (its tf tree is apart from the stack's map -> base_link).
+    frames/odom: dlio_odom
+    frames/baselink: dlio_base_link
+    frames/lidar: dlio_lidar
+    frames/imu: dlio_imu
+
+    # Gazebo's lidar takes a scan at one instant and gives no per-point time: nothing to
+    # deskew. A real Mid-360's driver gives the times: set it true there.
+    pointcloud/deskew: false
+    pointcloud/voxelize: true
+
+    # PX4's IMU, at base_link (the x500's centre), already calibrated by PX4; the biases are
+    # still estimated in the 3 s on the ground before arming.
+    imu/calibration: true
+    imu/intrinsics/accel/bias: [0.0, 0.0, 0.0]
+    imu/intrinsics/accel/sm: [1., 0., 0., 0., 1., 0., 0., 0., 1.]
+    imu/intrinsics/gyro/bias: [0.0, 0.0, 0.0]
+    extrinsics/baselink2imu/t: [0.0, 0.0, 0.0]
+    extrinsics/baselink2imu/R: [1., 0., 0., 0., 1., 0., 0., 0., 1.]
+    # The lidar 0.10 m under base_link (models/x500_lidar_3d, x500_lidar_3d.urdf.xacro).
+    extrinsics/baselink2lidar/t: [0.0, 0.0, -0.10]
+    extrinsics/baselink2lidar/R: [1., 0., 0., 0., 1., 0., 0., 0., 1.]
+
+    map/waitUntilMove: true
+    map/dense/filtered: false
+    map/sparse/leafSize: 0.25
+
+    odom/gravity: 9.80665
+    # The IMU and the lidar are both on ROS time already (the bridge converts PX4's clock).
+    odom/computeTimeOffset: false
+    odom/imu/approximateGravity: false
+    odom/imu/calibration/gyro: true
+    odom/imu/calibration/accel: true
+    odom/imu/calibration/time: 3.0
+    odom/imu/bufferSize: 5000
+
+    # Points within this box around the lidar are the drone itself [m].
+    odom/preprocessing/cropBoxFilter/size: 0.6
+    odom/preprocessing/voxelFilter/res: 0.25
+
+    odom/keyframe/threshD: 1.0
+    odom/keyframe/threshR: 45.0
+    odom/submap/keyframe/knn: 10
+    odom/submap/keyframe/kcv: 10
+    odom/submap/keyframe/kcc: 10
+
+    odom/gicp/minNumPoints: 64
+    odom/gicp/kCorrespondences: 16
+    odom/gicp/maxCorrespondenceDistance: 0.5
+    odom/gicp/maxIterations: 32
+    odom/gicp/transformationEpsilon: 0.01
+    odom/gicp/rotationEpsilon: 0.01
+    odom/gicp/initLambdaFactor: 1.0e-9
+
+    odom/geo/Kp: 4.5
+    odom/geo/Kv: 11.25
+    odom/geo/Kq: 4.0
+    odom/geo/Kab: 2.25
+    odom/geo/Kgb: 1.0
+    odom/geo/abias_max: 5.0
+    odom/geo/gbias_max: 0.5
