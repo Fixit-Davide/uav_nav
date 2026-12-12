@@ -1,0 +1,10 @@
+# The close-encounter suite (run_suite.sh OUT PARAMS close_suite.txt, or BENCH_SUITE with
+# bench_ref.sh): the four seeds of make_close_encounters.py (--seed N --name
+# close_encounters_N), 8 runs each. A short tour (about 45 m) where every goal and leg has a
+# moving object coming within reach of the drone, beside and behind it too: contacts and
+# near misses that the main suite sees about once in three runs come several per run here.
+# 32 runs; about 35 min with 4 slots (runs are short and light: BENCH_SLOTS=4 fits).
+close_encounters_1  8
+close_encounters_2  8
+close_encounters_3  8
+close_encounters_4  8

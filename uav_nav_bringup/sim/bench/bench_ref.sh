@@ -14,7 +14,8 @@
 # launcher are these ones, so every commit is measured on the same suite (and an old one,
 # from before the benchmark, can be measured too). Needs ROS 2, px4_msgs and the
 # rest of the workspace sourced as for run_bench.sh (uav_nav_sitl_tools/env.sh), and colcon.
-# Env: BENCH_BUILD_TYPE, the CMake build type (default RelWithDebInfo). It is given to colcon
+# Env: BENCH_SUITE, the suite file (default: run_suite.sh's suite.txt; e.g. close_suite.txt
+# next to this script). BENCH_BUILD_TYPE, the CMake build type (default RelWithDebInfo). It is given to colcon
 # here, not left to colcon defaults: those are read only from ~/.colcon/defaults.yaml or a
 # colcon_defaults.yaml in the directory colcon runs in (this script's build directory, not
 # ~/ros2_ws), and with none the packages build with no optimization at all. Unoptimized, the
@@ -45,6 +46,6 @@ printf '%s (%s)\n' "$(git -C "$REPO" log --oneline -1 "$SHA")" "$BUILD_TYPE" > "
   # shellcheck disable=SC1091
   source "$WS/install/local_setup.bash"
   set -u
-  "$HERE/run_suite.sh" "$OUT" "$WS/src/uav_nav_bringup/config/nav.yaml"
+  "$HERE/run_suite.sh" "$OUT" "$WS/src/uav_nav_bringup/config/nav.yaml" ${BENCH_SUITE:+"$BENCH_SUITE"}
 )
 echo "$OUT"
