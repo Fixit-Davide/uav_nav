@@ -105,6 +105,11 @@ for _ in $(seq 360); do grep -q 'Ready for takeoff' "$OUT/$TAG.px4.log" && break
 (cd "$PX4_DIR/build/px4_sitl_default" && \
    env "${SLOT_ENV[@]}" bin/px4-param --instance "$SLOT" reset SIM_BAT_DRAIN SIM_BAT_MIN_PCT) \
    >> "$OUT/$TAG.px4.log" 2>&1
+# The simulation's true pose, for bench.py only (the stack never sees it): the model's
+# odometry publisher (models/x500_lidar_3d/model.sdf).
+env "${SLOT_ENV[@]}" nohup ros2 run uav_nav_bringup gz_sensor_bridge \
+  '/sim/ground_truth/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry' \
+  --ros-args -r __node:=ground_truth_bridge > "$OUT/$TAG.truth.log" 2>&1 &
 env "${SLOT_ENV[@]}" nohup ros2 launch uav_nav_bringup bringup.launch.py use_sim_time:=true \
   auto_arm:=true gz_bridge:=true params_file:="$PARAMS" > "$OUT/$TAG.stack.log" 2>&1 &
 for _ in $(seq 240); do grep -q 'hovering' "$OUT/$TAG.stack.log" && break; sleep 0.5; done

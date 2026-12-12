@@ -54,6 +54,15 @@ def column(d):
         'static contacts': sum(r['static_contacts'] for r in runs),
         'static near misses': sum(r['static_near_misses'] for r in runs),
         'tracked when close': tracked(runs),
+        # inspection worlds (coverage.py) and the true pose (est_*: PX4's estimate against it)
+        'inspection coverage': med([100 * r['inspection']['coverage'] for r in runs
+                                    if r.get('inspection')], '{:.0f}'),
+        'estimate error h rms [m]': med([r['est_err_h_rms'] for r in runs if 'est_err_h_rms' in r],
+                                        '{:.2f}'),
+        'estimate error v rms [m]': med([r['est_err_v_rms'] for r in runs if 'est_err_v_rms' in r],
+                                        '{:.2f}'),
+        'estimate error h max [m]': med([r['est_err_h_max'] for r in runs if 'est_err_h_max' in r],
+                                        '{:.2f}'),
     }
     for k in ('blocks', 'blocks_by_moving', 'replans', 'recoveries', 'no_path', 'dodges',
               'filter_episodes', 'filter_infeasible', 'unseen_slowdowns'):

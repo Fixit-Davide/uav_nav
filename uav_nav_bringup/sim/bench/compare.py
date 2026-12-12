@@ -85,6 +85,9 @@ def stats(rows):
         'recoveries': [r['recoveries'] for r in rows],
         'rtf': [r['rtf'] for r in runs if r.get('rtf') is not None],
         'map_ms': [r['map_insert_ms'] for r in rows if r.get('map_insert_ms') is not None],
+        # inspection worlds: the share of the structure inspected, per completed-or-not tour
+        'coverage': [r['inspection']['coverage'] for r in runs if r.get('inspection')],
+        'err_h': [r['est_err_h_rms'] for r in runs if r.get('est_err_h_rms') is not None],
     }
 
 
@@ -147,9 +150,11 @@ def main():
             rows.append([w if name == 'base' else '', name, s['runs'], s['failed'],
                          f"{s['legs'] - s['missed']}/{s['legs']}", med(s['times']),
                          sum(s['contacts']), s['near'], med(s['recoveries'], '{:.0f}'), s['crashed'],
-                         f"{min(s['rtf']):.2f}" if s['rtf'] else '-', med(s['map_ms'], '{:.0f}')])
+                         f"{min(s['rtf']):.2f}" if s['rtf'] else '-', med(s['map_ms'], '{:.0f}'),
+                         med([100 * c for c in s['coverage']], '{:.0f}'), med(s['err_h'], '{:.2f}')])
     print(table(rows, ['world', 'side', 'runs', 'failed tours', 'goals', 'tour [s]', 'contacts', 'near misses',
-                       'recoveries/run', 'crashed', 'lowest rtf', 'map ms/scan'], a.markdown))
+                       'recoveries/run', 'crashed', 'lowest rtf', 'map ms/scan', 'coverage %',
+                       'est. err h [m]'], a.markdown))
     print()
 
     tot = lambda ss, k: sum((s[k] for s in ss), [] if k == 'contacts' else 0)  # noqa: E731
@@ -194,6 +199,25 @@ def main():
     pb = permutation_greater([-x for x in norm_b], [-x for x in norm_c])
     checks.append(['tour time (/ base median)', med(norm_b, '{:.2f}'), med(norm_c, '{:.2f}'),
                    f'{pw:.3f}', verdict(pw, pb, slowdown > gate['tour_time']['max_slowdown'])])
+
+    # Inspection coverage (inspection worlds only): lower than the baseline's fails.
+    cov_b = sum((s['coverage'] for s in sb_all), [])
+    cov_c = sum((s['coverage'] for s in sc_all), [])
+    if cov_b and cov_c:
+        pw = permutation_greater([-x for x in cov_b], [-x for x in cov_c], mean)
+        pb = permutation_greater(cov_b, cov_c, mean)
+        drop = mean(cov_b) - mean(cov_c)
+        checks.append(['inspection coverage', f'{mean(cov_b):.1%}', f'{mean(cov_c):.1%}',
+                       f'{pw:.3f}', verdict(pw, pb, drop > gate.get('coverage', {}).get('max_drop', 0.02))])
+    # The localisation's error against the true pose: reported, never failing (a change of
+    # estimator is judged by what it does to the checks above).
+    eb = sum((s['err_h'] for s in sb_all), [])
+    ec = sum((s['err_h'] for s in sc_all), [])
+    if eb and ec:
+        pw = permutation_greater(eb, ec)
+        pb = permutation_greater([-x for x in eb], [-x for x in ec])
+        checks.append(['estimate error h rms [m] (not gated)', med(eb, '{:.2f}'), med(ec, '{:.2f}'),
+                       f'{pw:.3f}', 'worse' if pw < alpha else 'better' if pb < alpha else 'pass'])
 
     checks.append(['runs with a crash', B['crashed'], C['crashed'], '-',
                    'FAIL' if C['crashed'] > B['crashed'] else 'pass'])
