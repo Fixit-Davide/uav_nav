@@ -2,7 +2,8 @@
 <!--
   PX4 x500 + a 3D lidar (Livox Mid-360-like, mounted upside down under the frame) + a front
   depth camera (RealSense D435-like), for the UAV navigation servers, + a downward
-  time-of-flight rangefinder for PX4's height estimate.
+  time-of-flight rangefinder for PX4's height estimate. x500_lidar_3d_flow adds a downward
+  optical flow sensor, for flight without GPS.
   - Lidar: gz topic /lidar/points (gz.msgs.PointCloudPacked), frame_id "lidar_link", 0.10 m
     under base_link, 360 deg around, 52 deg down to 7 deg up in 32 rows (the Mid-360's -7 to
     +52 deg, upside down; its non-repeating pattern as fixed rows): a 1.8 m person stays in

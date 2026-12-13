@@ -10,7 +10,8 @@
 # world in ./worlds, e.g. obstacle_course),
 # HEADLESS=1 (no Gazebo GUI), PX4_PARAMS (default ../config/px4/uav_nav_params.txt, "" for
 # none; several files separated by ':', applied in order), GPS_DENIED=1 (no simulated GPS,
-# and ../config/px4/gps_denied_params.txt after PX4_PARAMS: run the stack with
+# the model with an optical flow sensor, x500_lidar_3d_flow, and
+# ../config/px4/gps_denied_params.txt after PX4_PARAMS: run the stack with
 # localization:=true), plus any other PX4_* / PX4_GZ_* variable (PX4_PARAM_<NAME>=<value> sets a parameter
 # and wins over the file).
 # Needs ROS 2 sourced (vendored Gazebo libraries) and rmw_zenohd running. Arguments go to
@@ -20,7 +21,9 @@ set -euo pipefail
 
 PX4_DIR=${PX4_DIR:-$HOME/PX4-Autopilot}
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
+# Without GPS (GPS_DENIED=1) the model with a downward optical flow sensor too.
 MODEL=x500_lidar_3d
+[ "${GPS_DENIED:-0}" = 1 ] && MODEL=x500_lidar_3d_flow
 BUILD="$PX4_DIR/build/px4_sitl_default"
 
 if ! command -v gz >/dev/null; then

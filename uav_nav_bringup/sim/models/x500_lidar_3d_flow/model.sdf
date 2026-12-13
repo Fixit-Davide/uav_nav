@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!--
+  x500_lidar_3d + a downward optical flow sensor, for flight without GPS (run_px4_sitl.sh
+  GPS_DENIED=1 flies it): EKF2 fuses the flow as a second velocity next to the lidar odometry.
+  A model of its own because the camera is not free: without a GPU Gazebo renders in software,
+  and with it the simulation runs at 0.75 of real time instead of 1.0 (inspection_bridge_4, PX4
+  alone; any rate from 20 to 50 Hz). The sensor frames on the ROS side are x500_lidar_3d's: the
+  flow sensor is PX4's alone.
+-->
+<sdf version="1.11">
+  <model name="x500_lidar_3d_flow">
+    <include merge="true">
+      <uri>model://x500_lidar_3d</uri>
+    </include>
+
+    <!-- A downward optical flow sensor (PMW3901-like, 42 deg): PX4's optical_flow model at
+         20 Hz instead of its 50, the same link and sensor names: a 100 x 100 px camera and
+         PX4's flow plugin (libOpticalFlowSystem, PX4-OpticalFlow on OpenCV), which times the
+         flow by the frames' stamps. 0.08 m ahead of base_link, 0.06 m under it, beside the
+         rangefinder. PX4's Gazebo bridge reads it from the link named
+         flow_link (SIM_GZ_EN_FLOW) as sensor_optical_flow; EKF2 fuses it as a velocity with
+         the rangefinder's distance (EKF2_OF0_*: config/px4/gps_denied_params.txt). It needs a
+         ground with texture: models/textured_ground (make_ground.py). -->
+    <link name="flow_link">
+      <pose relative_to="base_link">0.08 0 -0.06 0 0 0</pose>
+      <inertial>
+        <mass>0.01</mass>
+        <inertia>
+          <ixx>1e-6</ixx><iyy>1e-6</iyy><izz>1e-6</izz>
+          <ixy>0</ixy><ixz>0</ixz><iyz>0</iyz>
+        </inertia>
+      </inertial>
+      <visual name="flow_visual">
+        <geometry><box><size>0.034 0.034 0.01</size></box></geometry>
+        <material><diffuse>0.1 0.1 0.1 1</diffuse></material>
+      </visual>
+      <!-- Looks down: the camera's x axis turned to -z. -->
+      <sensor name="flow_camera" type="camera">
+        <pose>0 0 0 0 1.5707 0</pose>
+        <camera>
+          <horizontal_fov>0.733038</horizontal_fov>
+          <image>
+            <width>100</width>
+            <height>100</height>
+          </image>
+          <clip>
+            <near>0.1</near>
+            <far>30</far>
+          </clip>
+        </camera>
+        <always_on>1</always_on>
+        <update_rate>20</update_rate>
+        <visualize>false</visualize>
+      </sensor>
+      <sensor name="optical_flow" type="custom" gz:type="optical_flow">
+        <always_on>1</always_on>
+        <update_rate>20</update_rate>
+        <visualize>false</visualize>
+      </sensor>
+    </link>
+
+    <joint name="optical_flow_joint" type="fixed">
+      <parent>base_link</parent>
+      <child>flow_link</child>
+    </joint>
+
+  </model>
+</sdf>
