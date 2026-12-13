@@ -32,9 +32,12 @@ if [ ! -x "$BUILD/bin/px4" ]; then
   exit 1
 fi
 
-# The model lives in the source tree; prefer it over an installed copy so edits apply.
-MODEL_SRC="$HERE/models/$MODEL"
-ln -sfn "$MODEL_SRC" "$PX4_DIR/Tools/simulation/gz/models/$MODEL"
+# The models live in the source tree (the drone, and the worlds' textured_ground); prefer
+# them over an installed copy so edits apply.
+for model in "$HERE"/models/*/; do
+  model=${model%/}
+  ln -sfn "$model" "$PX4_DIR/Tools/simulation/gz/models/$(basename "$model")"
+done
 # Same for the worlds shipped here (PX4_GZ_WORLD=obstacle_course): PX4 looks them up by name.
 for world in "$HERE"/worlds/*.sdf; do
   [ -e "$world" ] && ln -sfn "$world" "$PX4_DIR/Tools/simulation/gz/worlds/$(basename "$world")"
