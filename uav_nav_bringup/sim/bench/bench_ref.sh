@@ -5,7 +5,8 @@
 #   REF  a commit, branch or tag (fetch it first if it is only on GitHub)
 #   OUT  default $BENCH_HOME/results/<commit>-<build type>
 # Everything is kept per commit and build type under BENCH_HOME (default
-# ~/.cache/uav_nav_bench): a git worktree and its colcon build (about 1.3 GB, built once), and
+# ~/.cache/uav_nav_bench): a git worktree and its colcon install (about 0.3 GB, built once; the
+# build directory is removed after a successful build, unless BENCH_KEEP_BUILD=1), and
 # the suite's results, so running it again for the same commit only adds the runs that are
 # missing (main's baseline is reused for every PR until main moves). Prints OUT as its last
 # line.
@@ -37,6 +38,10 @@ if [ ! -f "$WS/install/local_setup.bash" ]; then
   (cd "$WS" && nice colcon build --base-paths src --build-base build --install-base install \
      --cmake-args -DCMAKE_BUILD_TYPE="$BUILD_TYPE" -DBUILD_TESTING=OFF > build.log 2>&1) ||
     { tail -20 "$WS/build.log"; echo "build failed: $WS/build.log"; exit 1; }
+  # The suite runs from install/ alone, and a commit never changes: its object files (about
+  # 0.75 GB, three quarters of the workspace) would only take disk space. A failed build keeps
+  # them, to look into; BENCH_KEEP_BUILD=1 keeps them too.
+  [ "${BENCH_KEEP_BUILD:-0}" = 1 ] || rm -rf "$WS/build"
 fi
 
 mkdir -p "$OUT"
