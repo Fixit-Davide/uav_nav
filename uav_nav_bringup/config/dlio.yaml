@@ -49,7 +49,13 @@
 
     # Points within this box around the lidar are the drone itself [m].
     odom/preprocessing/cropBoxFilter/size: 0.6
-    odom/preprocessing/voxelFilter/res: 0.25
+    # 0.10 m, not upstream's 0.25: the scans must keep the thin vertical structure (0.6 m
+    # columns), which is all that pins x, y and yaw down where the lidar sees little else.
+    # With 0.25 m the columns kept too few points: at the end of a bridge the horizontal
+    # information fell to 1/450 of the vertical, one scan matched 0.6 m and 7 deg off and the
+    # odometry ran away on the ground plane alone (3 of 3 replays of one flight; 0.10: 0.06-0.08
+    # m RMS, 0.4 m max). Costs 9 -> 14 ms per scan.
+    odom/preprocessing/voxelFilter/res: 0.10
 
     odom/keyframe/threshD: 1.0
     odom/keyframe/threshR: 45.0
