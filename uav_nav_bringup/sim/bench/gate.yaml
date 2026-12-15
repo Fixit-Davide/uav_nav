@@ -45,3 +45,9 @@ min_rtf: 0.9
 targets:
   goal_rate: 0.98
   contacts_per_run: 0.1
+
+# Inspection coverage (inspection suite only, coverage.py): the share of the structure seen
+# close and square enough. Lower than the baseline's by more than the spread explains and
+# by more than max_drop (2 points) fails.
+coverage:
+  max_drop: 0.02

@@ -1,0 +1,11 @@
+# The inspection suite (run_suite.sh with BENCH_SUITE=.../inspection_suite.txt): the bridges of
+# make_inspection_site.py --seed N --name inspection_bridge_N, flown along their viewpoint tours
+# (a ring around each pier, under the deck, along both sides). bench.py scores the coverage
+# of the bridge (coverage.py) and, with the true pose, how far PX4's estimate was off. Static
+# structures only: what it measures is how close and how completely the drone inspects, and
+# what that costs in contacts and time.
+# 12 runs; about 35 min with 3 slots.
+inspection_bridge_1  3
+inspection_bridge_2  3
+inspection_bridge_3  3
+inspection_bridge_4  3

@@ -22,6 +22,14 @@ samples it was reported (tracked), and how far off its reported position and spe
 the box whose centre is nearest). Low tracking points at the perception,
 good tracking with contacts at the planning and control.
 
+Where the drone is: the simulation's true pose (/sim/ground_truth/odometry, the model's
+odometry publisher bridged by run_one.sh) when it comes, else PX4's estimate. With both, how far
+the estimate was from the truth (horizontally and vertically: RMS and largest, per leg and per
+run): what the localisation got wrong, with GPS or without.
+
+Inspection worlds (make_inspection_site.py: the JSON lists the parts to "inspect"): the run
+also scores the coverage of the structure from the true path (coverage.py).
+
 Frames: Gazebo is ENU with the drone spawned at the origin; PX4's odometry is NED from where
 the x500's base_link spawned, 0.24 m above the ground; the stack's map frame is NWU
 (map x = ENU y, map y = -ENU x).
@@ -36,6 +44,7 @@ from pathlib import Path
 
 import rclpy
 from nav2_msgs.action import NavigateToPose
+from nav_msgs.msg import Odometry
 from px4_msgs.msg import VehicleOdometry
 from rclpy.action import ActionClient
 from rclpy.node import Node
@@ -46,10 +55,14 @@ from uav_nav_msgs.msg import DynamicObstacleArray
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 from sdf_parts import mover_position  # noqa: E402
 
+import coverage  # noqa: E402
+
 CONTACT, NEAR = 0.35, 0.7
 SPAWN_Z = 0.24
 AIRBORNE = 0.8
 MATCH, STALE = 1.0, 0.5
+TRUTH_STALE = 0.1
+BASE_Z = 0.24   # base_link above the x500 model's origin (x500_base model.sdf)
 
 
 def statics_from_sdf(path):
@@ -150,6 +163,10 @@ class Bench(Node):
         self.create_subscription(VehicleOdometry, '/fmu/out/vehicle_odometry', self.odom,
                                  qos_profile_sensor_data)
         self.create_subscription(Clock, '/clock', self.clock, 10)
+        self.create_subscription(Odometry, '/sim/ground_truth/odometry', self.ground_truth,
+                                 qos_profile_sensor_data)
+        self.truth = None   # (sim time, ENU world position) of the last true pose
+        self.path = []      # true (else estimated) positions while airborne, for coverage
         self.create_subscription(DynamicObstacleArray, '/dynamic_obstacles', self.obstacles, 10)
         self.seen = None   # (sim time, [(centre ENU world, velocity ENU)]) of the last message
         self.by_name = {m['name']: m for m in movers}
@@ -163,6 +180,17 @@ class Bench(Node):
 
     def clock(self, msg):
         self.t = msg.clock.sec + 1e-9 * msg.clock.nanosec
+
+    def ground_truth(self, msg):
+        if self.t is None:
+            return
+        # The model's pose (its origin on the ground under the drone, ENU world) to base_link's
+        # (BASE_Z above it in the model's frame), as PX4 reports it.
+        p, o = msg.pose.pose.position, msg.pose.pose.orientation
+        bx = 2 * (o.x * o.z + o.w * o.y) * BASE_Z
+        by = 2 * (o.y * o.z - o.w * o.x) * BASE_Z
+        bz = (1 - 2 * (o.x * o.x + o.y * o.y)) * BASE_Z
+        self.truth = (self.t, (p.x + bx, p.y + by, p.z + bz))
 
     def obstacles(self, msg):
         if self.t is None:
@@ -189,14 +217,24 @@ class Bench(Node):
             return
         n, e, d = (float(v) for v in msg.position)
         p = (e, n, -d + SPAWN_Z)
-        speed = math.hypot(float(msg.velocity[0]), float(msg.velocity[1]))
         L = self.leg
+        if self.truth is not None and self.t - self.truth[0] <= TRUTH_STALE:
+            est, p = p, self.truth[1]
+            eh, ev = math.hypot(est[0] - p[0], est[1] - p[1]), abs(est[2] - p[2])
+            L['_err_n'] += 1
+            L['_err_h2'] += eh * eh
+            L['_err_v2'] += ev * ev
+            L['_err_h'] = max(L['_err_h'], eh)
+            L['_err_v'] = max(L['_err_v'], ev)
+        speed = math.hypot(float(msg.velocity[0]), float(msg.velocity[1]))
         if self.last is not None:
             L['distance_m'] += math.dist(p, self.last)
         self.last = p
         L['vmax'] = max(L['vmax'], speed)
         if p[2] < AIRBORNE:
             return
+        if not self.path or math.dist(p, self.path[-1]) >= 0.2:
+            self.path.append(p)
         sc, sn = min(((static_distance(p, s), s['name']) for s in self.statics),
                      default=(1e9, None))
         mc, mn = min(((mover_distance(p, m, self.t), m['name']) for m in self.movers),
@@ -232,7 +270,8 @@ class Bench(Node):
                     'mover_clear': 1e9, 'mover_near': None, 'speed_then': None,
                     '_mc': Episodes(CONTACT), '_mn': Episodes(NEAR), '_sc': Episodes(CONTACT),
                     '_sn': Episodes(NEAR), '_close': 0, '_tracked': 0, '_pos_err': 0.0,
-                    '_vel_err': 0.0}
+                    '_vel_err': 0.0, '_err_n': 0, '_err_h2': 0.0, '_err_v2': 0.0,
+                    '_err_h': 0.0, '_err_v': 0.0}
         t0 = self.t
         f = self.nav.send_goal_async(goal)
         rclpy.spin_until_future_complete(self, f)
@@ -255,7 +294,13 @@ class Bench(Node):
                'static_contacts': L['_sc'].count, 'static_near_misses': L['_sn'].count,
                'close_samples': L['_close'], 'close_tracked': L['_tracked'],
                'close_pos_err_m': round(L['_pos_err'] / L['_tracked'], 2) if L['_tracked'] else None,
-               'close_vel_err_ms': round(L['_vel_err'] / L['_tracked'], 2) if L['_tracked'] else None}
+               'close_vel_err_ms': round(L['_vel_err'] / L['_tracked'], 2) if L['_tracked'] else None,
+               # the localisation's error against the true pose (None: no true pose)
+               'est_samples': L['_err_n'],
+               'est_err_h_rms': round(math.sqrt(L['_err_h2'] / L['_err_n']), 3) if L['_err_n'] else None,
+               'est_err_v_rms': round(math.sqrt(L['_err_v2'] / L['_err_n']), 3) if L['_err_n'] else None,
+               'est_err_h_max': round(L['_err_h'], 3) if L['_err_n'] else None,
+               'est_err_v_max': round(L['_err_v'], 3) if L['_err_n'] else None}
         for _ in range(20):
             rclpy.spin_once(self, timeout_sec=0.05)
         return out
@@ -271,8 +316,9 @@ def main():
     if a.world.endswith('.json'):
         w = json.loads(Path(a.world).read_text())
         statics, movers, tour = w['statics'], w['movers'], w['tour_enu']
+        inspect = w.get('inspect')
     else:
-        statics, movers, tour = statics_from_sdf(a.world), [], []
+        statics, movers, tour, inspect = statics_from_sdf(a.world), [], [], None
     if a.goals:
         tour = [[float(v) for v in g.split(',')] for g in a.goals]
     if not tour:
@@ -299,6 +345,14 @@ def main():
     for k in ('mover_contacts', 'mover_near_misses', 'static_contacts', 'static_near_misses',
               'close_samples', 'close_tracked'):
         run[k] = sum(L[k] for L in legs)
+    n = sum(L['est_samples'] for L in legs)
+    if n:
+        for k in ('h', 'v'):
+            run[f'est_err_{k}_rms'] = round(math.sqrt(sum(
+                L[f'est_err_{k}_rms'] ** 2 * L['est_samples'] for L in legs if L['est_samples']) / n), 3)
+            run[f'est_err_{k}_max'] = max(L[f'est_err_{k}_max'] for L in legs if L['est_samples'])
+    if inspect:
+        run['inspection'] = coverage.score(statics, inspect, node.path, w.get('inspect_below'))
     print(json.dumps({'run': run}), flush=True)
     if node.trace:
         node.trace.close()
