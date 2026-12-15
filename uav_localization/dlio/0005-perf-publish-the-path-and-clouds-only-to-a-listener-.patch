@@ -1,0 +1,106 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Fixit-Davide <graziato.davide@outlook.it>
+Date: Tue, 15 Dec 2026 22:45:22 +0100
+Subject: [PATCH 5/6] perf: publish the path and clouds only to a listener,
+ status screen optional
+
+What: two parameters, print_status (default true, as before) and
+max_path_length (default 10000 poses). The deskewed scan, the keyframe
+cloud and the path are converted and published only when something
+subscribes to them (inter- or intra-process).
+
+Why: on a drone with no RViz attached these cost a copy and a
+conversion of a scan every scan for nobody, and the path message grew
+by one pose per scan without end (10 Hz: 36000 poses an hour, all sent
+again every scan). The status screen clears the terminal and prints
+30 lines every scan, which buries the rest of a launch's log.
+
+How: get_subscription_count() + get_intra_process_subscription_count()
+before each publish; the path keeps its last max_path_length poses;
+debug() still computes its metrics and returns before printing when
+print_status is false.
+
+Checked: colcon build (Release).
+---
+ include/dlio/odom.h |  2 ++
+ src/dlio/odom.cc    | 26 ++++++++++++++++++++++++--
+ 2 files changed, 26 insertions(+), 2 deletions(-)
+
+diff --git a/include/dlio/odom.h b/include/dlio/odom.h
+index 8140e78..c0c1587 100755
+--- a/include/dlio/odom.h
++++ b/include/dlio/odom.h
+@@ -337,6 +337,8 @@ private:
+ 
+   int submap_knn_;
+   int submap_kcv_;
++  bool print_status_;
++  int max_path_length_;
+   int submap_kcc_;
+   double submap_concave_alpha_;
+ 
+diff --git a/src/dlio/odom.cc b/src/dlio/odom.cc
+index 66feb7e..3ee8c8c 100755
+--- a/src/dlio/odom.cc
++++ b/src/dlio/odom.cc
+@@ -183,6 +183,10 @@ void dlio::OdomNode::getParams() {
+ 
+   // Version
+   dlio::declare_param(this, "version", this->version_, "0.0.0");
++  // The status screen printed after every scan (false: none; the metrics are still kept).
++  dlio::declare_param(this, "print_status", this->print_status_, true);
++  // Poses kept in the published path (its message grows with each scan otherwise).
++  dlio::declare_param(this, "max_path_length", this->max_path_length_, 10000);
+ 
+   // Frames
+   dlio::declare_param(this, "frames/odom", this->odom_frame, "odom");
+@@ -381,7 +385,13 @@ void dlio::OdomNode::publishToROS(pcl::PointCloud<PointType>::ConstPtr published
+   p.pose.orientation.z = this->state.q.z();
+ 
+   this->path_ros.poses.push_back(p);
+-  this->path_pub->publish(this->path_ros);
++  if (static_cast<int>(this->path_ros.poses.size()) > this->max_path_length_) {
++    this->path_ros.poses.erase(this->path_ros.poses.begin(),
++                               this->path_ros.poses.end() - this->max_path_length_);
++  }
++  if (this->path_pub->get_subscription_count() + this->path_pub->get_intra_process_subscription_count() > 0) {
++    this->path_pub->publish(this->path_ros);
++  }
+ 
+   // transform: odom to baselink
+   geometry_msgs::msg::TransformStamped transformStamped;
+@@ -439,6 +449,11 @@ void dlio::OdomNode::publishToROS(pcl::PointCloud<PointType>::ConstPtr published
+ 
+ void dlio::OdomNode::publishCloud(pcl::PointCloud<PointType>::ConstPtr published_cloud, Eigen::Matrix4f T_cloud) {
+ 
++  // Transforming and converting the scan costs a copy of it every scan: only for a listener.
++  if (this->deskewed_pub->get_subscription_count() + this->deskewed_pub->get_intra_process_subscription_count() == 0) {
++    return;
++  }
++
+   if (this->wait_until_move_) {
+     if (this->length_traversed < 0.1) { return; }
+   }
+@@ -474,7 +489,10 @@ void dlio::OdomNode::publishKeyframe(std::pair<std::pair<Eigen::Vector3f, Eigen:
+   this->kf_pose_ros.header.frame_id = this->odom_frame;
+   this->kf_pose_pub->publish(this->kf_pose_ros);
+ 
+-  // publish keyframe scan for map
++  // publish keyframe scan for map (a copy of the keyframe's cloud: only for a listener)
++  if (this->kf_cloud_pub->get_subscription_count() + this->kf_cloud_pub->get_intra_process_subscription_count() == 0) {
++    return;
++  }
+   if (this->vf_use_) {
+     if (kf.second->points.size() == kf.second->width * kf.second->height) {
+       sensor_msgs::msg::PointCloud2 keyframe_cloud_ros;
+@@ -1906,6 +1924,10 @@ void dlio::OdomNode::debug() {
+   double avg_cpu_usage =
+     std::accumulate(this->cpu_percents.begin(), this->cpu_percents.end(), 0.0) / this->cpu_percents.size();
+ 
++  if (!this->print_status_) {
++    return;
++  }
++
+   // Print to terminal
+   printf("\033[2J\033[1;1H");
+ 

@@ -1,0 +1,125 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Fixit-Davide <graziato.davide@outlook.it>
+Date: Tue, 15 Dec 2026 22:43:55 +0100
+Subject: [PATCH 4/6] feat: the odometry node as a component
+
+What: dlio::OdomNode is built into libdlio_odom_component.so and
+registered as an rclcpp component; its constructor takes NodeOptions.
+dlio_odom_node is still built, as a main linking that library.
+
+Why: loaded into the same container as its lidar and IMU consumers
+and producers, with intra-process comms, a scan reaches DLIO and its
+odometry reaches the vehicle bridge without serialization or a copy
+through the middleware.
+
+How: add_library(SHARED) with position-independent nano_gicp and
+nanoflann, rclcpp_components_register_nodes, the component installed
+to lib/. OpenMP flags move to the library, where odom.cc is compiled.
+
+Checked: colcon build (Release); ros2 component types lists
+dlio::OdomNode.
+---
+ CMakeLists.txt      | 21 ++++++++++++++++-----
+ include/dlio/odom.h |  2 +-
+ package.xml         |  1 +
+ src/dlio/odom.cc    |  5 ++++-
+ 4 files changed, 22 insertions(+), 7 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1a52262..7a9daa3 100755
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -22,6 +22,7 @@ find_package(nav_msgs REQUIRED)
+ find_package(pcl_ros REQUIRED)
+ find_package(pcl_conversions REQUIRED)
+ find_package(tf2_ros REQUIRED)
++find_package(rclcpp_components REQUIRED)
+ 
+ find_package(PCL REQUIRED)
+ find_package( Eigen3 REQUIRED )
+@@ -63,11 +64,16 @@ add_library(nano_gicp STATIC
+ )
+ target_link_libraries(nano_gicp ${PCL_LIBRARIES} ${OpenMP_LIBS} nanoflann)
+ 
+-# Odometry Node
+-add_executable(dlio_odom_node src/dlio/odom_node.cc src/dlio/odom.cc)
+-target_link_libraries(dlio_odom_node ${PCL_LIBRARIES} ${OpenMP_LIBS} Threads::Threads nano_gicp
++# Odometry node: a component (dlio::OdomNode, loadable into a container with intra-process
++# comms) and the executable as before.
++add_library(dlio_odom_component SHARED src/dlio/odom.cc)
++set_target_properties(dlio_odom_component nano_gicp nanoflann PROPERTIES POSITION_INDEPENDENT_CODE ON)
++target_link_libraries(dlio_odom_component ${PCL_LIBRARIES} ${OpenMP_LIBS} Threads::Threads nano_gicp
+   tf2_ros::tf2_ros pcl_ros::pcl_ros_tf pcl_conversions::pcl_conversions rclcpp::rclcpp
+-  ${nav_msgs_TARGETS} ${sensor_msgs_TARGETS} ${geometry_msgs_TARGETS})
++  rclcpp_components::component ${nav_msgs_TARGETS} ${sensor_msgs_TARGETS} ${geometry_msgs_TARGETS})
++rclcpp_components_register_nodes(dlio_odom_component "dlio::OdomNode")
++add_executable(dlio_odom_node src/dlio/odom_node.cc)
++target_link_libraries(dlio_odom_node dlio_odom_component)
+ 
+ # Mapping Node
+ add_executable (dlio_map_node src/dlio/map_node.cc src/dlio/map.cc)
+@@ -83,6 +89,11 @@ ament_package()
+ install( TARGETS dlio_odom_node dlio_map_node
+          DESTINATION lib/${PROJECT_NAME} 
+ )
++install( TARGETS dlio_odom_component
++         ARCHIVE DESTINATION lib
++         LIBRARY DESTINATION lib
++         RUNTIME DESTINATION bin
++)
+ install( DIRECTORY cfg launch
+          DESTINATION share/${PROJECT_NAME} 
+ )
+@@ -105,6 +116,6 @@ if(HAS_CPUID)
+   add_compile_definitions(HAS_CPUID)
+ endif()
+ 
+-target_compile_options(dlio_odom_node PRIVATE ${OpenMP_FLAGS})
++target_compile_options(dlio_odom_component PRIVATE ${OpenMP_FLAGS})
+ 
+ target_compile_options(dlio_map_node PRIVATE ${OpenMP_FLAGS})
+diff --git a/include/dlio/odom.h b/include/dlio/odom.h
+index fb63305..8140e78 100755
+--- a/include/dlio/odom.h
++++ b/include/dlio/odom.h
+@@ -49,7 +49,7 @@ class dlio::OdomNode: public rclcpp::Node {
+ 
+ public:
+ 
+-  OdomNode();
++  explicit OdomNode(const rclcpp::NodeOptions & options = rclcpp::NodeOptions());
+   ~OdomNode();
+ 
+   void start();
+diff --git a/package.xml b/package.xml
+index 69248b2..da0275b 100755
+--- a/package.xml
++++ b/package.xml
+@@ -26,6 +26,7 @@
+   <depend>nav_msgs</depend>
+   <depend>pcl_ros</depend>
+   <depend>rclcpp</depend>
++  <depend>rclcpp_components</depend>
+   <exec_depend>rosidl_default_runtime</exec_depend>
+ 
+   <export>
+diff --git a/src/dlio/odom.cc b/src/dlio/odom.cc
+index 5e1852b..66feb7e 100755
+--- a/src/dlio/odom.cc
++++ b/src/dlio/odom.cc
+@@ -17,7 +17,7 @@
+ 
+ #include "rclcpp/qos.hpp"
+ 
+-dlio::OdomNode::OdomNode() : Node("dlio_odom_node") {
++dlio::OdomNode::OdomNode(const rclcpp::NodeOptions & options) : Node("dlio_odom_node", options) {
+ 
+   this->getParams();
+ 
+@@ -2030,3 +2030,6 @@ void dlio::OdomNode::debug() {
+   std::cout << "+-------------------------------------------------------------------+" << std::endl;
+ 
+ }
++
++#include <rclcpp_components/register_node_macro.hpp>
++RCLCPP_COMPONENTS_REGISTER_NODE(dlio::OdomNode)

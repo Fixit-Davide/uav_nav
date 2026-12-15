@@ -1,0 +1,180 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Fixit-Davide <graziato.davide@outlook.it>
+Date: Tue, 15 Dec 2026 22:39:36 +0100
+Subject: [PATCH 1/6] build: build on ROS 2 Lyrical and a PCL without Qhull
+
+What: link the targets with target_link_libraries and the packages'
+CMake targets instead of ament_target_dependencies; give the map
+node's service rclcpp::ServicesQoS(); compile the convex and concave
+hulls only when PCL's surface module is there.
+
+Why: ament_target_dependencies is gone from ament_cmake in Lyrical,
+and so is rmw_qos_profile_services_default as a create_service
+argument. The PCL built for this workspace has no surface module (no
+Qhull), so odom.h did not compile at all.
+
+How: DLIO_HAS_HULL is set from __has_include(<pcl/surface/
+concave_hull.h>). Without it computeConvexHull and computeConcaveHull
+clear their keyframe lists, and the submap is made of the nearest
+keyframes only: submap/keyframe/kcv and kcc have no effect.
+
+Checked: colcon build (Release) on Lyrical with that PCL.
+---
+ CMakeLists.txt      | 11 ++++++-----
+ include/dlio/odom.h |  9 +++++++++
+ src/dlio/map.cc     |  2 +-
+ src/dlio/odom.cc    | 16 ++++++++++++++++
+ 4 files changed, 32 insertions(+), 6 deletions(-)
+
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 4e3cb26..1a52262 100755
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -20,6 +20,8 @@ find_package(sensor_msgs REQUIRED)
+ find_package(geometry_msgs REQUIRED)
+ find_package(nav_msgs REQUIRED)
+ find_package(pcl_ros REQUIRED)
++find_package(pcl_conversions REQUIRED)
++find_package(tf2_ros REQUIRED)
+ 
+ find_package(PCL REQUIRED)
+ find_package( Eigen3 REQUIRED )
+@@ -53,7 +55,6 @@ add_library(nanoflann STATIC
+   src/nano_gicp/nanoflann.cc
+ )
+ target_link_libraries(nanoflann ${PCL_LIBRARIES})
+-ament_target_dependencies(nanoflann)
+ 
+ # NanoGICP
+ add_library(nano_gicp STATIC
+@@ -61,17 +62,17 @@ add_library(nano_gicp STATIC
+   src/nano_gicp/nano_gicp.cc
+ )
+ target_link_libraries(nano_gicp ${PCL_LIBRARIES} ${OpenMP_LIBS} nanoflann)
+-ament_target_dependencies(nano_gicp)
+ 
+ # Odometry Node
+ add_executable(dlio_odom_node src/dlio/odom_node.cc src/dlio/odom.cc)
+-target_link_libraries(dlio_odom_node ${PCL_LIBRARIES} ${OpenMP_LIBS} Threads::Threads nano_gicp)
+-ament_target_dependencies(dlio_odom_node "tf2_ros" "pcl_ros" "nav_msgs" "pcl_conversions" "rclcpp" "sensor_msgs" "geometry_msgs")
++target_link_libraries(dlio_odom_node ${PCL_LIBRARIES} ${OpenMP_LIBS} Threads::Threads nano_gicp
++  tf2_ros::tf2_ros pcl_ros::pcl_ros_tf pcl_conversions::pcl_conversions rclcpp::rclcpp
++  ${nav_msgs_TARGETS} ${sensor_msgs_TARGETS} ${geometry_msgs_TARGETS})
+ 
+ # Mapping Node
+ add_executable (dlio_map_node src/dlio/map_node.cc src/dlio/map.cc)
+ target_link_libraries(dlio_map_node ${PCL_LIBRARIES}  ${cpp_typesupport_target})
+-ament_target_dependencies(dlio_map_node "tf2_ros" "pcl_ros" "pcl_conversions" "rclcpp")
++target_link_libraries(dlio_map_node tf2_ros::tf2_ros pcl_ros::pcl_ros_tf pcl_conversions::pcl_conversions rclcpp::rclcpp ${sensor_msgs_TARGETS})
+ 
+ ament_export_include_directories(include)
+ ament_export_libraries(${PROJECT_NAME} nano_gicp nanoflann)
+diff --git a/include/dlio/odom.h b/include/dlio/odom.h
+index 51641b3..fb63305 100755
+--- a/include/dlio/odom.h
++++ b/include/dlio/odom.h
+@@ -34,8 +34,15 @@
+ #include <pcl/filters/voxel_grid.h>
+ #include <pcl/filters/statistical_outlier_removal.h>
+ #include <pcl/io/pcd_io.h>
++// The hulls need PCL's surface module built with Qhull. Without it the submap is the nearest
++// keyframes only (kcv and kcc have no effect).
++#if __has_include(<pcl/surface/concave_hull.h>)
++#define DLIO_HAS_HULL 1
+ #include <pcl/surface/concave_hull.h>
+ #include <pcl/surface/convex_hull.h>
++#else
++#define DLIO_HAS_HULL 0
++#endif
+ #include <pcl_conversions/pcl_conversions.h>
+ 
+ class dlio::OdomNode: public rclcpp::Node {
+@@ -182,8 +189,10 @@ private:
+   pcl::PointCloud<PointType>::ConstPtr keyframe_cloud;
+   int num_processed_keyframes;
+ 
++#if DLIO_HAS_HULL
+   pcl::ConvexHull<PointType> convex_hull;
+   pcl::ConcaveHull<PointType> concave_hull;
++#endif
+   std::vector<int> keyframe_convex;
+   std::vector<int> keyframe_concave;
+ 
+diff --git a/src/dlio/map.cc b/src/dlio/map.cc
+index 9963df3..8f0e565 100755
+--- a/src/dlio/map.cc
++++ b/src/dlio/map.cc
+@@ -27,7 +27,7 @@ dlio::MapNode::MapNode(): Node("dlio_map_node") {
+ 
+   this->save_pcd_cb_group = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+   this->save_pcd_srv = this->create_service<direct_lidar_inertial_odometry::srv::SavePCD>("save_pcd",
+-      std::bind(&dlio::MapNode::savePCD, this, std::placeholders::_1, std::placeholders::_2), rmw_qos_profile_services_default, this->save_pcd_cb_group);
++      std::bind(&dlio::MapNode::savePCD, this, std::placeholders::_1, std::placeholders::_2), rclcpp::ServicesQoS(), this->save_pcd_cb_group);
+ 
+   this->dlio_map = std::make_shared<pcl::PointCloud<PointType>>();
+ 
+diff --git a/src/dlio/odom.cc b/src/dlio/odom.cc
+index 4e9f190..d8f5974 100755
+--- a/src/dlio/odom.cc
++++ b/src/dlio/odom.cc
+@@ -96,10 +96,12 @@ dlio::OdomNode::OdomNode() : Node("dlio_odom_node") {
+   this->elapsed_time = 0.;
+   this->length_traversed;
+ 
++#if DLIO_HAS_HULL
+   this->convex_hull.setDimension(3);
+   this->concave_hull.setDimension(3);
+   this->concave_hull.setAlpha(this->keyframe_thresh_dist_);
+   this->concave_hull.setKeepInformation(true);
++#endif
+ 
+   this->gicp.setCorrespondenceRandomness(this->gicp_k_correspondences_);
+   this->gicp.setMaxCorrespondenceDistance(this->gicp_max_corr_dist_);
+@@ -1460,6 +1462,11 @@ void dlio::OdomNode::computeDensity() {
+ 
+ void dlio::OdomNode::computeConvexHull() {
+ 
++#if !DLIO_HAS_HULL
++  this->keyframe_convex.clear();
++  return;
++#else
++
+   // at least 4 keyframes for convex hull
+   if (this->num_processed_keyframes < 4) {
+     return;
+@@ -1492,11 +1499,17 @@ void dlio::OdomNode::computeConvexHull() {
+   for (int i=0; i<convex_hull_point_idx->indices.size(); ++i) {
+     this->keyframe_convex.push_back(convex_hull_point_idx->indices[i]);
+   }
++#endif
+ 
+ }
+ 
+ void dlio::OdomNode::computeConcaveHull() {
+ 
++#if !DLIO_HAS_HULL
++  this->keyframe_concave.clear();
++  return;
++#else
++
+   // at least 5 keyframes for concave hull
+   if (this->num_processed_keyframes < 5) {
+     return;
+@@ -1529,6 +1542,7 @@ void dlio::OdomNode::computeConcaveHull() {
+   for (int i=0; i<concave_hull_point_idx->indices.size(); ++i) {
+     this->keyframe_concave.push_back(concave_hull_point_idx->indices[i]);
+   }
++#endif
+ 
+ }
+ 
+@@ -1637,7 +1651,9 @@ void dlio::OdomNode::setAdaptiveParams() {
+   this->gicp.setMaxCorrespondenceDistance(den);
+ 
+   // Concave hull alpha
++#if DLIO_HAS_HULL
+   this->concave_hull.setAlpha(this->keyframe_thresh_dist_);
++#endif
+ 
+ }
+ 

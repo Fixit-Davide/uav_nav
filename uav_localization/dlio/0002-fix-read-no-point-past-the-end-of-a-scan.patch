@@ -1,0 +1,50 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Fixit-Davide <graziato.davide@outlook.it>
+Date: Tue, 15 Dec 2026 22:40:47 +0100
+Subject: [PATCH 2/6] fix: read no point past the end of a scan
+
+What: computeSpaciousness looped to i <= size(), one point past the
+end of the scan, every scan; and the sensor detection read points[0]
+of a scan that could be empty.
+
+Why: the extra point is whatever memory follows the cloud: a garbage
+range in the spaciousness median, which sets the keyframe distance and
+GICP's correspondence distance, and a crash when the scan is empty
+(the crop box can take every point away, e.g. the drone on the ground
+with the lidar seeing only its own legs).
+
+How: loop i < size() and return early on an empty scan (the previous
+spaciousness is kept); detect the sensor type only from a scan with
+points.
+
+Checked: colcon build (Release).
+---
+ src/dlio/odom.cc | 8 ++++++--
+ 1 file changed, 6 insertions(+), 2 deletions(-)
+
+diff --git a/src/dlio/odom.cc b/src/dlio/odom.cc
+index d8f5974..cd5c842 100755
+--- a/src/dlio/odom.cc
++++ b/src/dlio/odom.cc
+@@ -509,7 +509,8 @@ void dlio::OdomNode::getScanFromROS(const sensor_msgs::msg::PointCloud2::SharedP
+ 
+   // automatically detect sensor type
+   this->sensor = dlio::SensorType::UNKNOWN;
+-  for (auto &field : pc->fields) {
++  // (points[0] below: an empty scan, all cropped away, has no sensor to tell)
++  for (auto &field : (original_scan_->points.empty() ? decltype(pc->fields){} : pc->fields)) {
+     if (field.name == "t") {
+       this->sensor = dlio::SensorType::OUSTER;
+       break;
+@@ -1424,7 +1425,10 @@ void dlio::OdomNode::computeSpaciousness() {
+   // compute range of points
+   std::vector<float> ds;
+ 
+-  for (int i = 0; i <= this->original_scan->points.size(); i++) {
++  if (this->original_scan->points.empty()) {
++    return;
++  }
++  for (size_t i = 0; i < this->original_scan->points.size(); i++) {
+     float d = std::sqrt(pow(this->original_scan->points[i].x, 2) +
+                         pow(this->original_scan->points[i].y, 2));
+     ds.push_back(d);

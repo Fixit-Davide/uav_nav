@@ -1,0 +1,35 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Fixit-Davide <graziato.davide@outlook.it>
+Date: Tue, 15 Dec 2026 22:41:54 +0100
+Subject: [PATCH 3/6] fix: keep up to 200 IMU samples queued
+
+What: the IMU subscription keeps the last 200 samples instead of
+SensorDataQoS's 5.
+
+Why: DLIO integrates every IMU sample between two scans. Samples come
+in bursts when the transport batches them (Zenoh, a simulator running
+slower than real time) or while the IMU callback waits for the scan
+callback's lock; with a queue of 5 the oldest are dropped, and the
+prediction GICP starts from skips that motion.
+
+How: rclcpp::SensorDataQoS().keep_last(200): best effort as before,
+under a second of IMU at 250 Hz.
+
+Checked: colcon build (Release).
+---
+ src/dlio/odom.cc | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/src/dlio/odom.cc b/src/dlio/odom.cc
+index cd5c842..5e1852b 100755
+--- a/src/dlio/odom.cc
++++ b/src/dlio/odom.cc
+@@ -40,7 +40,7 @@ dlio::OdomNode::OdomNode() : Node("dlio_odom_node") {
+   this->imu_cb_group = this->create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive);
+   auto imu_sub_opt = rclcpp::SubscriptionOptions();
+   imu_sub_opt.callback_group = this->imu_cb_group;
+-  this->imu_sub = this->create_subscription<sensor_msgs::msg::Imu>("imu", rclcpp::SensorDataQoS(),
++  this->imu_sub = this->create_subscription<sensor_msgs::msg::Imu>("imu", rclcpp::SensorDataQoS().keep_last(200),
+       std::bind(&dlio::OdomNode::callbackImu, this, std::placeholders::_1), imu_sub_opt);
+ 
+   this->odom_pub     = this->create_publisher<nav_msgs::msg::Odometry>("odom", 1);

@@ -36,13 +36,16 @@ run_px4_sitl.sh` applies it and turns the simulated GPS off.
 
 ## DLIO
 
-Clone it next to this repository, on the branch with this stack's patches (Lyrical, a
-component, no Qhull, fixes), and build it:
+Clone upstream next to this repository, at the commit the patches were made on, apply this
+stack's patches ([`dlio/`](dlio/): Lyrical, a component, no Qhull, fixes) and build it:
 
 ```bash
 cd ~/ros2_ws/src
-git clone -b uav_nav https://github.com/Fixit-Davide/direct_lidar_inertial_odometry.git
-colcon build --packages-select direct_lidar_inertial_odometry uav_localization
+git clone -b feature/ros2 https://github.com/vectr-ucla/direct_lidar_inertial_odometry.git
+cd direct_lidar_inertial_odometry
+git checkout -b uav_nav c8acc37
+git am ../ROS-Informed-RRT--planner/uav_localization/dlio/*.patch
+cd ~/ros2_ws && colcon build --packages-select direct_lidar_inertial_odometry uav_localization
 ```
 
 The patches, against upstream's `feature/ros2`:
@@ -58,6 +61,9 @@ The patches, against upstream's `feature/ros2`:
   when someone subscribes (each scan copied the cloud for nobody), the path keeps
   `max_path_length` poses, and `print_status: false` drops the status screen printed after
   every scan;
+- `log_registration: true` logs each scan's registration (`REG` lines: how far GICP moved
+  the IMU's prediction, the Hessian's translation eigenvalues and its weakest direction, the
+  fit error, the keyframes), to find where the odometry slips;
 - without Qhull in PCL (`pcl/surface/concave_hull.h`: this machine's PCL), the submap is the
   nearest keyframes only; the convex and concave hull keyframes need Qhull.
 
