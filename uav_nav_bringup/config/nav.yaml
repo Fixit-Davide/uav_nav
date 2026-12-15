@@ -571,6 +571,16 @@ px4_vision_bridge:
     position_std: 0.05                # [m] reported to EKF2
     orientation_std: 0.02             # [rad]
     max_age: 0.3                      # [s] older poses are not passed on
+    # Holds the odometry back when it slips away from PX4's estimate (while EKF2 also fuses
+    # the optical flow), and re-anchors it on PX4's estimate once it agrees again.
+    guard:
+      enabled: true
+      max_jump: 0.6                   # [m] offset change against PX4 that is a slip
+      max_yaw_jump: 0.1               # [rad]
+      time_constant: 2.0              # [s] the offset's low-pass while passing
+      resume_after: 3.0               # [s] the offset holds still this long before re-anchoring
+      resume_tolerance: 0.15          # [m]
+      resume_yaw_tolerance: 0.05      # [rad]
     px4:
       # Where the odometry starts, as latitude, longitude [deg] and altitude AMSL [m]: without
       # GPS, PX4 has no global origin otherwise, and its Takeoff mode (global coordinates)
