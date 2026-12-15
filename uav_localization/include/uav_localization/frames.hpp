@@ -31,6 +31,17 @@ inline void nwuToNed(const Eigen::Isometry3d & nwu, Eigen::Vector3d & position_n
   q_ned_frd = Eigen::Quaterniond(F * nwu.linear() * F).normalized();
 }
 
+/// An attitude (body -> world) turned on by a body rate `w` [rad/s] for `dt` seconds.
+inline Eigen::Quaterniond integrateBodyRate(const Eigen::Quaterniond & q, const Eigen::Vector3d & w,
+                                            double dt)
+{
+  const double angle = w.norm() * dt;
+  if (angle < 1e-12) {
+    return q;
+  }
+  return (q * Eigen::Quaterniond(Eigen::AngleAxisd(angle, w.normalized()))).normalized();
+}
+
 /// A vector in PX4's body FRD to FLU.
 inline Eigen::Vector3d frdToFlu(const Eigen::Vector3d & v)
 {

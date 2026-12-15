@@ -4,6 +4,7 @@
 
 #include "uav_localization/frames.hpp"
 
+using uav_localization::integrateBodyRate;
 using uav_localization::nwuToNed;
 using uav_localization::odomToNwu;
 
@@ -49,4 +50,14 @@ TEST(Frames, RollStaysRoll)
   nwuToNed(odomToNwu(odom, 0.0), p, q);
   const Eigen::Vector3d rpy = q.toRotationMatrix().eulerAngles(2, 1, 0);
   EXPECT_NEAR(std::abs(rpy.z()), 0.2, 1e-9);
+}
+
+TEST(Frames, TheGyroTurnsTheHeading)
+{
+  // Facing east (FRD -> NED), 0.5 rad/s about the body's down axis for 2 s: 1 rad clockwise.
+  Eigen::Quaterniond q(Eigen::AngleAxisd(M_PI / 2.0, Eigen::Vector3d::UnitZ()));
+  for (int i = 0; i < 500; ++i) {
+    q = integrateBodyRate(q, Eigen::Vector3d(0.0, 0.0, 0.5), 0.004);
+  }
+  EXPECT_NEAR(yawNed(q), 90.0 + 180.0 / M_PI, 1e-6);
 }

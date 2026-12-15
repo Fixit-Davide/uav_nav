@@ -9,6 +9,19 @@ MIT), to PX4. One component, `px4_vision_bridge`:
 - **pose in, to PX4:** DLIO's odometry as PX4 vision odometry
   (`/fmu/in/vehicle_visual_odometry`): NED, its north set by `initial_heading`,
   `timestamp_sample` on PX4's clock;
+- **slip guard:** a lidar odometry can slip (a registration that matches the wrong structure
+  moves the pose by a metre in one scan, and it runs away after). PX4 would follow: the pose
+  is all it has, at 5 cm noise. With the downward optical flow fused too, EKF2 rejects such a
+  pose on its innovation test, but resets onto it after 1 s. So the bridge compares the
+  odometry with PX4's estimate (`/fmu/out/vehicle_local_position`, while
+  `estimator_status_flags` says the flow is fused): when the offset between them jumps
+  (`guard.max_jump`, `guard.max_yaw_jump`) it stops passing the position on, and PX4 flies on
+  the flow. An attitude still goes, for EKF2's heading: the last one passed on, carried on by
+  PX4's gyro. Without one EKF2's heading has no aid and drifted by up to 30 deg in a 20 s
+  hold; the odometry's own, turned back by the slip's turn, may be slipping too (EKF2 reset
+  its heading onto it five times and flew 30 m off). When the
+  offset has held still for `guard.resume_after`, the positions go on again, turned and shifted
+  to start where PX4's estimate is (`reset_counter` + 1);
 - **global origin:** the site's latitude, longitude and altitude
   (`VEHICLE_CMD_SET_GPS_GLOBAL_ORIGIN`) every second until PX4 accepts it. Without GPS PX4 has
   none, and its Takeoff mode (global coordinates) never ends.
@@ -17,8 +30,8 @@ MIT), to PX4. One component, `px4_vision_bridge`:
 ros2 launch uav_nav_bringup bringup.launch.py localization:=true ...   # DLIO + the bridge
 ```
 
-PX4 has to fuse it: `uav_nav_bringup/config/px4/gps_denied_params.txt` (EKF2_EV_CTRL, no GPS,
-height from the downward rangefinder, no magnetometer). In SITL, `GPS_DENIED=1
+PX4 has to fuse it: `uav_nav_bringup/config/px4/gps_denied_params.txt` (EKF2_EV_CTRL, the
+optical flow, no GPS, height from the downward rangefinder, no magnetometer). In SITL, `GPS_DENIED=1
 run_px4_sitl.sh` applies it and turns the simulated GPS off.
 
 ## DLIO
@@ -79,7 +92,14 @@ there. A driver loaded into `localization_container` would hand it to DLIO witho
 | `max_age` | 0.3 s | older poses are not passed on |
 | `px4.global_origin` | `[]` (nav.yaml: the SITL worlds') | [lat, lon, alt AMSL] sent until PX4 accepts it; `[]`: none |
 
-Every 10 s it logs the IMU samples out, the poses to PX4 and how old they were on arrival.
+| `guard.enabled` | true | hold the odometry back when it slips (needs PX4's optical flow) |
+| `guard.max_jump`, `guard.max_yaw_jump` | 0.6 m, 0.1 rad | a change of the offset to PX4's estimate this large is a slip |
+| `guard.time_constant` | 2 s | the offset's low-pass while passing |
+| `guard.resume_after` | 3 s | how long the offset holds still before re-anchoring |
+| `guard.resume_tolerance`, `guard.resume_yaw_tolerance` | 0.15 m, 0.05 rad | what holds still |
+
+Every 10 s it logs the IMU samples out, the poses to PX4 and how old they were on arrival,
+the poses held back, the slips and the re-anchorings.
 
 ## How well it does
 
@@ -96,7 +116,12 @@ SITL, `inspection_bridge_3` and `_4`, against the simulation's true pose:
 ```bash
 colcon build --packages-select uav_localization --cmake-args -DBUILD_TESTING=ON
 ./build/uav_localization/test_frames
+./build/uav_localization/test_slip_guard
 ```
 
 The frame conversions: a vehicle facing east flying forward goes east, a left turn in the
 odometry is anticlockwise from above, roll stays roll.
+
+The slip guard: an odometry that agrees passes, a jump is held back and re-anchored on PX4's
+estimate 3 s after it holds still (position and heading), one that keeps running away stays
+held, and a reset of PX4's own estimate is not a slip.
