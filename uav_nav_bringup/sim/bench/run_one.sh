@@ -98,13 +98,16 @@ env "${SLOT_ENV[@]}" \
   ZENOH_CONFIG_OVERRIDE="listen/endpoints=[\"$ZLOC\"];scouting/multicast/enabled=false" \
   nohup "$(ros2 pkg prefix rmw_zenoh_cpp)/lib/rmw_zenoh_cpp/rmw_zenohd" > "$OUT/$TAG.zenohd.log" 2>&1 &
 for _ in $(seq 100); do ss -ltn | grep -q "127.0.0.1:$ZPORT " && break; sleep 0.1; done
+# PX4 keeps every parameter set in the instance's rootfs (fs/parameters.bson), and the stack's
+# are set at each boot (PX4_PARAM_*: run_px4_sitl.sh): one a run set and the next does not
+# (a GPS-denied run's EKF2_GPS_CTRL 0, a test's draining battery) stayed for the next run of
+# the slot. Without the file PX4 boots as a new instance: the airframe's defaults and this
+# run's parameters.
+rm -f "$PX4_DIR/build/px4_sitl_default/rootfs/$SLOT/fs/parameters.bson" \
+      "$PX4_DIR/build/px4_sitl_default/rootfs/$SLOT/fs/parameters_backup.bson"
 (cd "$SIM" && env "${SLOT_ENV[@]}" PX4_GZ_WORLD="$WORLD" HEADLESS=1 \
    nohup ./run_px4_sitl.sh -d -i "$SLOT" > "$OUT/$TAG.px4.log" 2>&1 &)
 for _ in $(seq 360); do grep -q 'Ready for takeoff' "$OUT/$TAG.px4.log" && break; sleep 0.5; done
-# A parameter file may have left a draining battery in the instance's rootfs: not here.
-(cd "$PX4_DIR/build/px4_sitl_default" && \
-   env "${SLOT_ENV[@]}" bin/px4-param --instance "$SLOT" reset SIM_BAT_DRAIN SIM_BAT_MIN_PCT) \
-   >> "$OUT/$TAG.px4.log" 2>&1
 # The simulation's true pose, for bench.py only (the stack never sees it): the model's
 # odometry publisher (models/x500_lidar_3d/model.sdf).
 env "${SLOT_ENV[@]}" nohup ros2 run uav_nav_bringup gz_sensor_bridge \

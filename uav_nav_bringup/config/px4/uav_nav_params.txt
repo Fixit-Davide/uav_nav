@@ -41,6 +41,23 @@ param set-default GF_ACTION 2
 param set-default GF_MAX_HOR_DIST 40
 param set-default GF_MAX_VER_DIST 10
 
+# --- Height over the ground: the downward time-of-flight rangefinder ------------------------
+# A ToF rangefinder under the frame (sim: TFmini Plus-like, 0.1-12 m, models/x500_lidar_3d).
+# A real one needs its driver enabled too (e.g. SENS_TFMINI_CFG, or the I2C sensor's own).
+# Where it is (body frame, forward-right-down, from the centre of gravity) [m]:
+param set-default EKF2_RNG_POS_Z 0.06
+# What it reads on the ground (0.18 m on the x500: its belly height less the 0.06 m).
+param set-default EKF2_MIN_RNG 0.18
+# 1: conditional. EKF2 estimates the terrain from it always (distance to the ground,
+# vehicle_local_position dist_bottom) and uses it as its height reference only while low and
+# slow (below EKF2_RNG_A_HMAX, slower than EKF2_RNG_A_VMAX); elsewhere the height reference
+# (EKF2_HGT_REF: GNSS) holds. Within 1 m of the ground only (takeoff, landing): up to 8 m the
+# height drifted from the truth by up to 0.3 m over an inspection tour (0.17 m RMS, against
+# 0.03 m without the rangefinder); within 1 m, 0.02 m RMS (inspection_bridge_1, one run each).
+param set-default EKF2_RNG_CTRL 1
+param set-default EKF2_RNG_A_HMAX 1.0
+param set-default EKF2_RNG_NOISE 0.03
+
 # --- Speed limits ---------------------------------------------------------------------
 # PX4 clips velocity setpoints to these. They must stay above the path follower's
 # (path_follower.max_speed 1.5 m/s) and the dodge's climb (dodge.climb_rate 1 m/s), or the

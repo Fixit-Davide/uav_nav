@@ -61,7 +61,9 @@ ros2 launch uav_nav_bringup bringup.launch.py use_sim_time:=true auto_arm:=true 
 `run_px4_sitl.sh`:
 
 - links the model (`sim/models/x500_lidar_3d`: PX4's x500 with a 3D lidar under the frame
-  (Livox Mid-360-like, upside down: 52° down to 7° up, 32 rows) and a front depth camera, `model.sdf` for Gazebo and `x500_lidar_3d.urdf.xacro` for the sensor
+  (Livox Mid-360-like, upside down: 52° down to 7° up, 32 rows), a front depth camera and a
+  downward time-of-flight rangefinder (0.1–12 m: PX4's Gazebo bridge passes it to EKF2 as
+  `distance_sensor`), `model.sdf` for Gazebo and `x500_lidar_3d.urdf.xacro` for the sensor
   frames) and the worlds into PX4, and starts SITL with PX4's Zenoh middleware;
 - applies the stack's PX4 parameters ([`config/px4/uav_nav_params.txt`](config/px4/uav_nav_params.txt),
   as `PX4_PARAM_<name>` variables; `PX4_PARAMS=""` for none, `PX4_PARAM_<name>=<value>` to
@@ -216,7 +218,9 @@ $B/summarize.py /tmp/bench/main /tmp/bench/other    # one column per configurati
   default 0) with a copy of PARAMS that hovers at each goal; results are appended to
   `OUT/results.jsonl`, each run's logs and a 10 Hz-plus trace are kept in OUT.
 - `run_one.sh SLOT OUT WORLD PARAMS TAG`: one run (PX4 and Gazebo headless, the stack, the
-  tour flown by bench.py, everything stopped again). A run whose stack died, or is stuck,
+  tour flown by bench.py, everything stopped again). PX4 starts from fresh parameters each
+  time (the slot's `parameters.bson` is deleted: a value one run set stayed for the next run
+  of the slot). A run whose stack died, or is stuck,
   ends at once rather than flying out every leg's timeout. Stuck (`stuck.py`, checked every
   5 s) means the planner has not answered a plan request for 30 s, or the stack has logged
   nothing for 60 s. The run then counts as a failed tour (`"stuck"` in its result line
@@ -263,6 +267,10 @@ The pilot selects "UAV Nav" (or OFFBOARD with `px4.interface: offboard`) and arm
   `camera_x`, `camera_z`, `camera_pitch` to its mounting. The image's `frame_id` must be
   `depth_camera_optical_frame` (or use the driver's own frames and drop the camera from
   `x500_lidar_3d.urdf.xacro`).
+- **Rangefinder:** a downward ToF rangefinder (a TFmini Plus or the like) with its PX4 driver
+  enabled; `EKF2_RNG_POS_Z` and `EKF2_MIN_RNG` in `uav_nav_params.txt` to its mounting.
+  EKF2 then knows the height over the ground (`dist_bottom`), and holds the height on it while
+  low and slow.
 
 ### Launch arguments
 
@@ -576,7 +584,7 @@ config/px4/uav_nav_params.txt PX4 parameters the stack relies on (SD card /etc/e
 launch/bringup.launch.py      servers (+ lifecycle manager, mapping, RViz2)
 launch/mapping.launch.py      drone_pose, sensor frames (robot_state_publisher), depth image -> cloud, gz_sensor_bridge
 src/gz_sensor_bridge.cpp      Gazebo -> ROS sensor bridge (ros_gz_bridge's, without the abort at shutdown)
-sim/models/x500_lidar_3d/     PX4 x500 + Mid-360-like 3D lidar + front depth camera: model.sdf (Gazebo)
+sim/models/x500_lidar_3d/     PX4 x500 + Mid-360-like 3D lidar + front depth camera + downward ToF: model.sdf (Gazebo)
                               and x500_lidar_3d.urdf.xacro (sensor frames)
 sim/worlds/                   obstacle_course, recovery_course, mixed_field, dynamic_field, dynamic_compact_1..4,
                               close_encounters_1..4, inspection_bridge_1..4 (+ .json)
