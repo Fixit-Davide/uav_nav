@@ -58,6 +58,11 @@ param set-default EKF2_RNG_CTRL 1
 param set-default EKF2_RNG_A_HMAX 1.0
 param set-default EKF2_RNG_NOISE 0.03
 
+# --- Optical flow: off with GPS --------------------------------------------------------
+# The sim's GPS-denied drone has a downward flow sensor (models/x500_lidar_3d_flow); with GPS
+# EKF2 does not fuse it (PX4's default, 1, would). gps_denied_params.txt turns it on.
+param set-default EKF2_OF0_CTRL 0
+
 # --- Speed limits ---------------------------------------------------------------------
 # PX4 clips velocity setpoints to these. They must stay above the path follower's
 # (path_follower.max_speed 1.5 m/s) and the dodge's climb (dodge.climb_rate 1 m/s), or the

@@ -73,6 +73,24 @@ ros2 launch uav_nav_bringup bringup.launch.py use_sim_time:=true auto_arm:=true 
 - passes its arguments to the `px4` binary. Add `-d` when running it without a terminal (for
   example under `nohup`); otherwise PX4's shell prints its prompt in a loop and fills the log.
 
+**Without GPS** (lidar-inertial odometry: DLIO and [`uav_localization`](../uav_localization/README.md)'s bridge to PX4; DLIO is cloned and built next to this repository, see there):
+
+```bash
+GPS_DENIED=1 uav_nav_bringup/sim/run_px4_sitl.sh      # no simulated GPS, gps_denied_params.txt
+ros2 launch uav_nav_bringup bringup.launch.py use_sim_time:=true auto_arm:=true gz_bridge:=true localization:=true
+```
+
+`GPS_DENIED=1` turns the simulated GPS off and applies
+[`config/px4/gps_denied_params.txt`](config/px4/gps_denied_params.txt) after the usual file:
+EKF2 fuses the odometry's position and yaw (`EKF2_EV_CTRL`), takes the height from the
+downward rangefinder (`EKF2_HGT_REF`), and flies without the magnetometer (its heading is the
+odometry's). `localization:=true` loads DLIO (`config/dlio.yaml`) and the bridge into
+`localization_container` (intra-process, 4 threads: `localization_threads`); the bridge sends
+PX4 the site's global origin (`px4.global_origin`: without one PX4's Takeoff mode never ends)
+and the odometry's north is the heading the vehicle faces at the start (`initial_heading`, 90:
+the SITL spawn faces east).
+`PX4_PARAMS` takes several files separated by `:` (a later one's values win).
+
 **Arming without a GCS:** PX4 refuses to arm while `NAV_DLL_ACT > 0` and no ground station is
 connected. `run_px4_sitl.sh` therefore sets `NAV_DLL_ACT` 0 in SITL (the parameter file has
 2, Return, for real flights); with QGroundControl connected, `PX4_PARAM_NAV_DLL_ACT=2` keeps
@@ -220,7 +238,9 @@ $B/summarize.py /tmp/bench/main /tmp/bench/other    # one column per configurati
 - `run_one.sh SLOT OUT WORLD PARAMS TAG`: one run (PX4 and Gazebo headless, the stack, the
   tour flown by bench.py, everything stopped again). PX4 starts from fresh parameters each
   time (the slot's `parameters.bson` is deleted: a value one run set stayed for the next run
-  of the slot). A run whose stack died, or is stuck,
+  of the slot). `GPS_DENIED=1` flies without GPS, and `BENCH_LAUNCH_ARGS` adds launch
+  arguments (`localization:=true`): both pass through `run_suite.sh` and `bench_ref.sh`.
+  A run whose stack died, or is stuck,
   ends at once rather than flying out every leg's timeout. Stuck (`stuck.py`, checked every
   5 s) means the planner has not answered a plan request for 30 s, or the stack has logged
   nothing for 60 s. The run then counts as a failed tour (`"stuck"` in its result line
@@ -288,6 +308,9 @@ The pilot selects "UAV Nav" (or OFFBOARD with `px4.interface: offboard`) and arm
 | `gz_bridge` | `false` | bridge the Gazebo lidar cloud, depth image, camera info and `/clock` (`gz_sensor_bridge` of this package: `ros_gz_bridge`'s `parameter_bridge` aborted at shutdown in about half the runs, publishing after ROS had shut down; this one exits at once on SIGINT/SIGTERM) |
 | `depth_camera` | `true` | map and check the front depth camera's cloud too |
 | `depth_cloud_topic` | `/depth_camera/points` | where `mapping.launch.py` publishes it |
+| `localization` | `false` | run the lidar-inertial odometry (DLIO, `config/dlio.yaml`) and [`uav_localization`](../uav_localization/README.md)'s bridge, which sends it to PX4 as vision odometry, for flight without GPS (PX4: `gps_denied_params.txt`); one intra-process container |
+| `localization_threads` | `4` | executor and OpenMP threads of that container |
+| `cloud_topic` | `/lidar/points` | the lidar cloud (DLIO, `mapping.launch.py`) |
 | `rviz` | `false` | open `config/nav.rviz` |
 | `log_level` | `info` | |
 
@@ -581,6 +604,8 @@ up. With `nwu`, RViz shows the scene mirrored compared with Gazebo's ENU world.
 config/nav.yaml               parameters of every server (commented)
 config/nav.rviz               RViz2 view: map, clouds, moving objects, route, path, trajectory, drone
 config/px4/uav_nav_params.txt PX4 parameters the stack relies on (SD card /etc/extras.txt)
+config/px4/gps_denied_params.txt  on top of it, for flight without GPS (lidar-inertial odometry, rangefinder)
+config/dlio.yaml              DLIO (lidar-inertial odometry) for this drone, localization:=true
 launch/bringup.launch.py      servers (+ lifecycle manager, mapping, RViz2)
 launch/mapping.launch.py      drone_pose, sensor frames (robot_state_publisher), depth image -> cloud, gz_sensor_bridge
 src/gz_sensor_bridge.cpp      Gazebo -> ROS sensor bridge (ros_gz_bridge's, without the abort at shutdown)

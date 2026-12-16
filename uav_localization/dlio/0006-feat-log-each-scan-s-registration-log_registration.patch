@@ -1,0 +1,80 @@
+From 0000000000000000000000000000000000000000 Mon Sep 17 00:00:00 2001
+From: Fixit-Davide <graziato.davide@outlook.it>
+Date: Tue, 15 Dec 2026 22:47:23 +0100
+Subject: [PATCH 6/6] feat: log each scan's registration (log_registration)
+
+What: a parameter log_registration (default false). When true, each
+scan logs one line: REG <scan time> corr_t corr_r eig_t (3) weak (3)
+err n kf.
+
+Why: to find where and why the odometry slips. A slip is one scan
+whose GICP correction moves the IMU's prediction far (corr_t [m],
+corr_r [deg]); a scan that pins the translation down badly has a small
+weakest eigenvalue of the Hessian's translation block, along the
+direction "weak". Compared with the true pose after a flight, these
+say whether a slip came from a degenerate scene or a wrong match.
+
+How: after GICP in getNextPose: corr_t is the difference of T's and
+T_prior's positions (T_corr's translation alone also holds its
+rotation about the origin, metres off far from it); the eigenvalues
+of getFinalHessian()'s translation block (nano_gicp orders rotation
+first); err is GICP's final error, n the scan's points, kf the
+keyframes. Computed only when logging.
+
+Checked: colcon build (Release).
+---
+ include/dlio/odom.h |  1 +
+ src/dlio/odom.cc    | 21 +++++++++++++++++++++
+ 2 files changed, 22 insertions(+)
+
+diff --git a/include/dlio/odom.h b/include/dlio/odom.h
+index c0c1587..5d9a18f 100755
+--- a/include/dlio/odom.h
++++ b/include/dlio/odom.h
+@@ -339,6 +339,7 @@ private:
+   int submap_kcv_;
+   bool print_status_;
+   int max_path_length_;
++  bool log_registration_;
+   int submap_kcc_;
+   double submap_concave_alpha_;
+ 
+diff --git a/src/dlio/odom.cc b/src/dlio/odom.cc
+index 3ee8c8c..54377ea 100755
+--- a/src/dlio/odom.cc
++++ b/src/dlio/odom.cc
+@@ -187,6 +187,9 @@ void dlio::OdomNode::getParams() {
+   dlio::declare_param(this, "print_status", this->print_status_, true);
+   // Poses kept in the published path (its message grows with each scan otherwise).
+   dlio::declare_param(this, "max_path_length", this->max_path_length_, 10000);
++  // One line per scan on how GICP moved the IMU's prediction and how well the scan pins the
++  // translation down (REG ...), to find where the odometry slips.
++  dlio::declare_param(this, "log_registration", this->log_registration_, false);
+ 
+   // Frames
+   dlio::declare_param(this, "frames/odom", this->odom_frame, "odom");
+@@ -1050,6 +1053,24 @@ void dlio::OdomNode::getNextPose() {
+   this->T_corr = this->gicp.getFinalTransformation(); // "correction" transformation
+   this->T = this->T_corr * this->T_prior;
+ 
++  if (this->log_registration_) {
++    // The correction to the IMU's prior: position moved (the difference of the two positions;
++    // T_corr's own translation also holds its rotation about the origin) and angle turned; and
++    // the eigenvalues of the Hessian's translation block (nano_gicp: rotation first), the
++    // weakest one's direction.
++    const Eigen::Matrix<double, 6, 6> & H = this->gicp.getFinalHessian();
++    Eigen::SelfAdjointEigenSolver<Eigen::Matrix3d> es(H.block<3, 3>(3, 3));
++    const Eigen::Vector3d ev = es.eigenvalues();
++    const Eigen::Vector3d dir = es.eigenvectors().col(0);
++    const float corr_t = (this->T.block<3, 1>(0, 3) - this->T_prior.block<3, 1>(0, 3)).norm();
++    const Eigen::AngleAxisf aa(Eigen::Matrix3f(this->T_corr.block<3, 3>(0, 0)));
++    RCLCPP_INFO(this->get_logger(),
++      "REG %.3f corr_t %.3f corr_r %.3f eig_t %.4g %.4g %.4g weak %.2f %.2f %.2f err %.4g n %zu kf %zu",
++      this->scan_stamp, corr_t, aa.angle() * 180.0 / M_PI,
++      ev[0], ev[1], ev[2], dir[0], dir[1], dir[2], this->gicp.getFinalError(),
++      this->current_scan->size(), this->keyframes.size());
++  }
++
+   // Update next global pose
+   // Both source and target clouds are in the global frame now, so tranformation is global
+   this->propagateGICP();

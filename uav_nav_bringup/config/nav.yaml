@@ -557,3 +557,33 @@ lifecycle_manager_navigation:
     # node_names is set by the launch file (perception only with perception:=true): a list
     # here would win over it.
     bond_timeout: 0.0                 # the servers are plain rclcpp_lifecycle nodes: no bond
+
+# Flight without GPS (bringup.launch.py localization:=true): uav_localization's bridge between
+# the lidar-inertial odometry (DLIO, its parameters in config/dlio.yaml) and PX4: PX4's IMU out
+# for DLIO, DLIO's pose in to PX4 as vision odometry (config/px4/gps_denied_params.txt).
+px4_vision_bridge:
+  ros__parameters:
+    odometry: /dlio/odom_node/odom
+    # The heading the vehicle faces at the start [deg from north, clockwise]: the odometry's,
+    # and without GPS PX4's, north (the GPS-denied setup flies without the magnetometer). Set it
+    # for the site. Here: the SITL spawn, facing east.
+    initial_heading: 90.0
+    position_std: 0.05                # [m] reported to EKF2
+    orientation_std: 0.02             # [rad]
+    max_age: 0.3                      # [s] older poses are not passed on
+    # Holds the odometry back when it slips away from PX4's estimate (while EKF2 also fuses
+    # the optical flow), and re-anchors it on PX4's estimate once it agrees again.
+    guard:
+      enabled: true
+      max_jump: 0.6                   # [m] offset change against PX4 that is a slip
+      max_yaw_jump: 0.1               # [rad]
+      time_constant: 2.0              # [s] the offset's low-pass while passing
+      resume_after: 3.0               # [s] the offset holds still this long before re-anchoring
+      resume_tolerance: 0.15          # [m]
+      resume_yaw_tolerance: 0.05      # [rad]
+    px4:
+      # Where the odometry starts, as latitude, longitude [deg] and altitude AMSL [m]: without
+      # GPS, PX4 has no global origin otherwise, and its Takeoff mode (global coordinates)
+      # never ends. Sent until PX4 accepts it. Set it to the site's; [] sends nothing. Here: the
+      # SITL worlds' spherical_coordinates.
+      global_origin: [47.397971057728974, 8.546163739800146, 0.0]

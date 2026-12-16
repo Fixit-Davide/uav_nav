@@ -18,7 +18,8 @@
 #           run_suite.sh pass a copy that hovers at each goal)
 #   WORLD   a world in ../worlds (with a .json: its tour; otherwise give --goals)
 #   TAG     the run's name, e.g. run_007
-# Env: PX4_DIR (default ~/PX4-Autopilot), BENCH_SPEED (PX4_SIM_SPEED_FACTOR, default 1: see
+# Env: PX4_DIR (default ~/PX4-Autopilot), BENCH_LAUNCH_ARGS (more bringup.launch.py arguments,
+# e.g. localization:=true), GPS_DENIED=1 (run_px4_sitl.sh: no GPS), BENCH_SPEED (PX4_SIM_SPEED_FACTOR, default 1: see
 # the README before raising it). Needs ROS 2 and this workspace sourced (not rmw_zenohd: each
 # run starts its own).
 #
@@ -114,7 +115,8 @@ env "${SLOT_ENV[@]}" nohup ros2 run uav_nav_bringup gz_sensor_bridge \
   '/sim/ground_truth/odometry@nav_msgs/msg/Odometry[gz.msgs.Odometry' \
   --ros-args -r __node:=ground_truth_bridge > "$OUT/$TAG.truth.log" 2>&1 &
 env "${SLOT_ENV[@]}" nohup ros2 launch uav_nav_bringup bringup.launch.py use_sim_time:=true \
-  auto_arm:=true gz_bridge:=true params_file:="$PARAMS" > "$OUT/$TAG.stack.log" 2>&1 &
+  auto_arm:=true gz_bridge:=true params_file:="$PARAMS" ${BENCH_LAUNCH_ARGS:-} \
+  > "$OUT/$TAG.stack.log" 2>&1 &
 for _ in $(seq 240); do grep -q 'hovering' "$OUT/$TAG.stack.log" && break; sleep 0.5; done
 sleep 3
 setup_ok=$(count 'hovering' "$OUT/$TAG.stack.log")

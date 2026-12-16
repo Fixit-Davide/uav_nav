@@ -125,7 +125,7 @@ comment = f"""
       a road bridge to inspect, {summary}.
     -->
 """
-(HERE / 'worlds' / f'{args.name}.sdf').write_text(w.sdf(args.name, comment, ground_size=80))
+(HERE / 'worlds' / f'{args.name}.sdf').write_text(w.sdf(args.name, comment, textured_ground=True))
 (HERE / 'worlds' / f'{args.name}.json').write_text(json.dumps(
     {'seed': args.seed, 'tour_enu': tour, 'statics': w.statics, 'movers': [],
      'inspect': inspect, 'standoff': S,

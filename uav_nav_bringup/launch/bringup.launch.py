@@ -17,6 +17,11 @@ default; false: depth_image_proc in a container of its own, mapping.launch.py, s
 cloud), removes the moving objects from it as well and passes it on in static_points, so the
 map server maps both sensors (with perception:=false, the map server takes depth_image_proc's
 cloud directly).
+
+localization:=true runs the lidar-inertial odometry DLIO (direct_lidar_inertial_odometry, on the
+lidar and PX4's IMU) and uav_localization's bridge, which sends its pose to PX4 as vision
+odometry, for flight without GPS: PX4 must fuse it (config/px4/gps_denied_params.txt; in SITL GPS_DENIED=1
+run_px4_sitl.sh). The stack's own frames still come from PX4's estimate (drone_pose).
 """
 import os
 
@@ -125,6 +130,62 @@ def launch_servers(context, params, use_sim_time):
     return actions
 
 
+def launch_localization(context, params, use_sim_time):
+    """localization:=true: DLIO and the bridge to PX4, in a container of their own.
+
+    One process, intra-process comms: the IMU (250 Hz, out of the bridge) and DLIO's odometry
+    pass between them as the published object, no serialization or copy. Multi-threaded: DLIO
+    takes its IMU while it registers a scan (single-threaded, the IMU waited behind each scan).
+    Not in nav_container (single-threaded per server). The lidar cloud still comes from another
+    process (gz_sensor_bridge, or the lidar's driver): serialized whatever the subscriber's
+    type; a driver loaded into this container would hand it over without a copy too.
+    use_composition:=false: one process each.
+    """
+    if not is_true(context, 'localization'):
+        return []
+    dlio_params = [os.path.join(get_package_share_directory('uav_nav_bringup'), 'config', 'dlio.yaml'),
+                   {'use_sim_time': use_sim_time}]
+    dlio_remaps = [('pointcloud', LaunchConfiguration('cloud_topic').perform(context)),
+                   ('imu', '/px4_vision_bridge/imu'),
+                   ('odom', '/dlio/odom_node/odom'),
+                   ('pose', '/dlio/odom_node/pose'),
+                   ('path', '/dlio/odom_node/path'),
+                   ('kf_pose', '/dlio/odom_node/keyframes'),
+                   ('kf_cloud', '/dlio/odom_node/pointcloud/keyframe'),
+                   ('deskewed', '/dlio/odom_node/pointcloud/deskewed')]
+    bridge_params = [params, {'use_sim_time': use_sim_time}]
+    log_args = ['--ros-args', '--log-level', LaunchConfiguration('log_level')]
+    if is_true(context, 'use_composition'):
+        # 4 executor threads (DLIO's scans and IMU, the bridge), 4 OpenMP threads for DLIO's
+        # registration. By default each of the executor's 24 threads (one per core) that entered
+        # DLIO's OpenMP code started a team of 24: 589 threads in the container.
+        threads = LaunchConfiguration('localization_threads').perform(context)
+        return [ComposableNodeContainer(
+            name='localization_container',
+            namespace='',
+            package='rclcpp_components',
+            executable='component_container',
+            arguments=['--executor-type', 'multi-threaded'] + log_args + ['-p', f'thread_num:={threads}'],
+            additional_env={'OMP_NUM_THREADS': threads},
+            output='screen',
+            composable_node_descriptions=[
+                ComposableNode(package='direct_lidar_inertial_odometry', plugin='dlio::OdomNode',
+                               name='dlio_odom_node', parameters=dlio_params, remappings=dlio_remaps,
+                               extra_arguments=[{'use_intra_process_comms': True}]),
+                ComposableNode(package='uav_localization', plugin='uav_localization::Px4VisionBridge',
+                               name='px4_vision_bridge', parameters=bridge_params,
+                               extra_arguments=[{'use_intra_process_comms': True}]),
+            ],
+        )]
+    return [
+        Node(package='direct_lidar_inertial_odometry', executable='dlio_odom_node',
+             name='dlio_odom_node', output='screen', parameters=dlio_params, remappings=dlio_remaps,
+             additional_env={'OMP_NUM_THREADS': LaunchConfiguration('localization_threads').perform(context)}),
+        Node(package='uav_localization', executable='px4_vision_bridge', name='px4_vision_bridge',
+             output='screen', parameters=bridge_params, arguments=log_args),
+    ]
+
+
 def generate_launch_description():
     share = get_package_share_directory('uav_nav_bringup')
     use_sim_time = ParameterValue(LaunchConfiguration('use_sim_time'), value_type=bool)
@@ -164,6 +225,13 @@ def generate_launch_description():
                               'cloud from the image (false: depth_image_proc in its own container)'),
         DeclareLaunchArgument('rviz', default_value='false',
                               description='Open RViz2 with the navigation view (config/nav.rviz)'),
+        DeclareLaunchArgument('cloud_topic', default_value='/lidar/points',
+                              description='The lidar cloud (DLIO; mapping.launch.py)'),
+        DeclareLaunchArgument('localization', default_value='false',
+                              description='Run the lidar-inertial odometry (DLIO) and feed it to PX4 '
+                              '(vision odometry: flight without GPS)'),
+        DeclareLaunchArgument('localization_threads', default_value='4',
+                              description='Executor and OpenMP threads of the localization container'),
         DeclareLaunchArgument('log_level', default_value='info'),
 
         IncludeLaunchDescription(
@@ -171,6 +239,7 @@ def generate_launch_description():
             condition=IfCondition(LaunchConfiguration('mapping')),
             launch_arguments={'use_sim_time': LaunchConfiguration('use_sim_time'),
                               'gz_bridge': LaunchConfiguration('gz_bridge'),
+                              'cloud_topic': LaunchConfiguration('cloud_topic'),
                               'depth_camera': LaunchConfiguration('depth_camera'),
                               'depth_cloud_topic': LaunchConfiguration('depth_cloud_topic'),
                               'depth_image': LaunchConfiguration('depth_image'),
@@ -184,6 +253,8 @@ def generate_launch_description():
         ),
 
         OpaqueFunction(function=launch_servers, args=[params, use_sim_time]),
+
+        OpaqueFunction(function=launch_localization, args=[params, use_sim_time]),
 
         Node(
             package='rviz2',

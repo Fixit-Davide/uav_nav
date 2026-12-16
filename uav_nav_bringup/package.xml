@@ -29,6 +29,7 @@
   <exec_depend>uav_navigator</exec_depend>
   <!-- used by launch/mapping.launch.py -->
   <exec_depend>drone_pose</exec_depend>
+  <exec_depend>uav_localization</exec_depend>
   <exec_depend>tf2_ros</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
   <exec_depend>xacro</exec_depend>

@@ -247,12 +247,19 @@ class World:
         self.placed.append((x, y, rad))
         return True
 
-    def sdf(self, world_name, comment, ground_size=120):
-        """The whole SDF file: header (physics, light, ground) of recovery_course.sdf."""
+    def sdf(self, world_name, comment, ground_size=120, textured_ground=False):
+        """The whole SDF file: header (physics, light, ground) of recovery_course.sdf.
+        textured_ground: models/textured_ground (make_ground.py, 80 x 80 m, for optical flow)
+        in place of the plain grey plane, whose size is then not ground_size."""
         from pathlib import Path
         header = (Path(__file__).resolve().parent / 'worlds' / 'recovery_course.sdf').read_text()
         light_end = header.index('</spherical_coordinates>') + len('</spherical_coordinates>')
         head = header[:light_end].replace('<world name="recovery_course">',
                                           f'<world name="{world_name}">')
         head = head.replace('<size>100 100</size>', f'<size>{ground_size} {ground_size}</size>')
+        if textured_ground:
+            start = head.index('    <model name="ground_plane">')
+            end = head.index('    </model>', start) + len('    </model>')
+            head = (head[:start] + '    <include>\n      <uri>model://textured_ground</uri>\n'
+                    '    </include>' + head[end:])
         return head + comment + '\n'.join(self.models) + '\n  </world>\n</sdf>\n'
